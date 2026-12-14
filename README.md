@@ -459,6 +459,12 @@ SUPABASE_KEY: 'sb_publishable_...',
 5. Supabase **Authentication → URL Configuration**: Site URL을 `https://portal.n2soft.co.kr/`로 바꾸고, Redirect URLs에 `https://portal.n2soft.co.kr/**`를 추가합니다.
 6. 예전 주소(`https://hyunbinchoin2.github.io/n2soft-portal/`)로 들어오면 GitHub가 새 주소로 넘겨 줍니다. 로그인 상태는 주소마다 따로 저장되므로, 직원들은 새 주소에서 한 번 다시 로그인합니다.
 
+### 다른 저장소의 사이트를 포털 주소로 (아카이브)
+
+- 포털 저장소 이름을 `hyunbinchoin2.github.io`(계정 대표 사이트)로 바꿔 두었습니다. 그래서 같은 계정에서 GitHub Pages를 쓰는 다른 저장소는 자기 주소를 따로 넣지 않으면 `https://portal.n2soft.co.kr/저장소이름/`으로 열립니다. 예: 아카이브 `https://portal.n2soft.co.kr/n2soft-archive/`. 회사 홈페이지(company-site)는 자기 주소 `news.n2soft.co.kr`가 있어서 그대로입니다.
+- 이런 서비스는 관리 콘솔에 새 주소를 넣고 로그인 방식 'N2 패스', 대상 이름은 **예전 그대로**(`portal`이 아닌 이름) 둡니다. 포털은 같은 주소라도 대상 이름이 `portal`이 아니면 다른 주소의 서비스처럼 1회용 티켓을 붙여 새 창으로 엽니다. 선물 추첨처럼 포털 안에 있는 페이지는 대상 이름을 `portal`로 두면 티켓 없이 바로 열립니다.
+- 되돌리려면 저장소 이름을 `n2soft-portal`로 바꾸면 됩니다.
+
 ---
 
 ## 보안 구조

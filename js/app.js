@@ -104,7 +104,11 @@
   // 포털과 같은 주소(예: /c1report/)의 서비스는 같은 탭에서 엽니다. 새 탭은 '로그인 상태 유지'를 안 했으면 세션이 없습니다.
   function sameSite(u) { try { return new URL(u, location.href).origin === location.origin; } catch (e) { return false; } }
   function openAttrs(u) { return sameSite(u) ? '' : ' target="_blank" rel="noopener noreferrer"'; }
-  function newTabNote(u) { return sameSite(u) ? '' : ' (새 창)'; }
+  // 포털 안 페이지(선물 추첨처럼 포털 로그인을 그대로 쓰는 곳): 포털과 같은 주소이고 N2 패스 대상 이름이 비었거나 'portal'.
+  // 같은 주소에 올린 다른 서비스(예: 아카이브)는 대상 이름이 달라서, 다른 주소의 서비스처럼 1회용 티켓을 붙여 엽니다.
+  function portalPage(s) { return sameSite(s.url) && (!s.sso_audience || s.sso_audience === 'portal'); }
+  function viaTicket(s) { return loginType(s) === 'sso' && !portalPage(s); }
+  function tabNote(s) { return viaTicket(s) || !sameSite(s.url) ? ' (새 창)' : ''; }
   function originOf(u) { try { return new URL(u).origin; } catch (e) { return ''; } }
   function norm(u) { return String(u).toLowerCase().replace(/^https?:\/\//, '').replace(/^www\./, '').replace(/\/+$/, ''); }
   function monoOf(n) { var t = String(n || '?').trim() || '?'; return t.charAt(0).toUpperCase(); }
@@ -549,8 +553,8 @@
     return list.map(function (s) {
       var t = loginType(s), id = esc(s.id), label = KIND[t].go;
       var inner = iconHtml(s.name, s.icon) + '<span class="pin-t"><b>' + esc(s.name) + '</b><small>' + KIND[t].label + '</small></span>';
-      var aria = ' aria-label="' + esc(s.name) + ' ' + label + newTabNote(s.url) + '"';
-      return t === 'sso' && !sameSite(s.url)
+      var aria = ' aria-label="' + esc(s.name) + ' ' + label + tabNote(s) + '"';
+      return viaTicket(s)
         ? '<button type="button" class="pin" data-pin="' + id + '" data-id="' + id + '" data-act="openSso"' + aria + '>' + inner + '</button>'
         : '<a class="pin" data-pin="' + id + '" data-id="' + id + '" href="' + esc(s.url) + '"' + openAttrs(s.url) + aria + '>' + inner + '</a>';
     }).join('');
@@ -597,10 +601,10 @@
   }
   function svcRow(s) {
     var t = loginType(s), id = esc(s.id), fav = data.favs.indexOf(s.id) >= 0, label = KIND[t].go;
-    var aria = ' aria-label="' + esc(s.name) + ' ' + label + newTabNote(s.url) + '"';
+    var aria = ' aria-label="' + esc(s.name) + ' ' + label + tabNote(s) + '"';
     var inner = '<span class="go-t" aria-hidden="true">' + label + '</span>' + I.chev;
     // 줄 어디를 눌러도 열리도록 이동 단추가 줄 전체를 덮습니다(.go::after). 별표는 그 위에 있습니다.
-    var go = t === 'sso' && !sameSite(s.url)
+    var go = viaTicket(s)
       ? '<button class="go" type="button" data-act="openSso" data-id="' + id + '"' + aria + '>' + inner + '</button>'
       : '<a class="go" href="' + esc(s.url) + '"' + openAttrs(s.url) + aria + '>' + inner + '</a>';
     return '<li class="row" data-id="' + id + '" data-flip="' + id + '">' + iconHtml(s.name, s.icon) +
@@ -870,7 +874,7 @@
             opt('formLogin', 'none', f.loginType === 'none', 'N2 채널', '홈페이지, 뉴스처럼 로그인 없이 누구나 보는 페이지입니다.') + '</div>' +
             (f.loginType === 'sso'
               ? '<div class="field opt-sub"><label for="rg-aud">N2 패스 대상 이름</label><input class="in" id="rg-aud" data-model="form.ssoAud" value="' + esc(f.ssoAud) + '" maxlength="30" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="예: eos">' +
-                '<span class="hint">영문 소문자와 숫자로 씁니다. Supabase 서버 함수의 비밀 값(서버가 있는 서비스는 SSO_SECRET_대상이름, Firebase 서비스는 SSO_FIREBASE_대상이름, 대문자)과 서비스 쪽 연동 코드가 함께 있어야 열립니다.</span></div>' : '') +
+                '<span class="hint">영문 소문자와 숫자로 씁니다. Supabase 서버 함수의 비밀 값(서버가 있는 서비스는 SSO_SECRET_대상이름, Firebase 서비스는 SSO_FIREBASE_대상이름, 대문자)과 서비스 쪽 연동 코드가 함께 있어야 열립니다. 선물 추첨처럼 포털 안에 있는 페이지는 <code>portal</code>로 둡니다.</span></div>' : '') +
           '</fieldset>'
         : '<p class="hint">N2 패스를 쓰려면 Supabase SQL Editor에서 <code>supabase/upgrade-v7.sql</code>을 한 번 실행하세요.</p>') +
       '<fieldset class="field"><legend>아이콘</legend><div class="icon-pick">' + Object.keys(ICONS).map(function (k) {
@@ -1271,7 +1275,7 @@
     },
     openSso: function (el) {
       var s = svcById(el.dataset.id); if (!s || opening) return;
-      if (sameSite(s.url)) { location.href = s.url; return; }
+      if (portalPage(s)) { location.href = s.url; return; }
       // 팝업 차단을 피하려고 누르는 순간 빈 창을 먼저 열고, 티켓을 받으면 그 창을 서비스로 보냅니다.
       var w = null;
       try { w = window.open('', '_blank'); } catch (e) { w = null; }
@@ -1298,9 +1302,15 @@
         if (w && !w.closed) { try { w.opener = null; } catch (e) {} w.location.replace(url); }
         else location.href = url;
       }).catch(function (e) {
+        var m = (e && e.message) || 'N2 패스로 열지 못했습니다.';
+        // 포털 안 페이지인데 대상 이름이 portal이 아니어서 비밀 키가 없을 때: 티켓 없이 그대로 엽니다(포털 로그인을 같이 씀)
+        if (sameSite(s.url) && /SSO 비밀 키|SSO_SECRET_/.test(m)) {
+          if (w && !w.closed) w.location.replace(s.url); else location.href = s.url;
+          return;
+        }
         if (w && !w.closed) w.close();
         done();
-        flash((e && e.message) || 'N2 패스로 열지 못했습니다.', true); render();
+        flash(m, true); render();
       }).then(done);
     },
     formUserRm: function (el) { ui.form.users = ui.form.users.filter(function (x) { return x !== el.dataset.v; }); render(); },
