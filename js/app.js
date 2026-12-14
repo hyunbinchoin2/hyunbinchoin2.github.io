@@ -79,6 +79,7 @@
     };
   }
   var LOCAL = makeStore('localStorage'), SESSION = makeStore('sessionStorage');
+  var PENDING_KEY = 'n2portal:pending-code';   // 인증번호를 보낸 메일 주소(10분 동안만)
   var KEEP_KEY = 'n2portal:keep';
   function keepLogin() { return LOCAL.get(KEEP_KEY) === '1'; }
   // '로그인 상태 유지'를 고르면 브라우저를 닫아도 유지, 아니면 창을 닫을 때까지만 유지합니다.
@@ -152,7 +153,7 @@
     return { step: 'email', email: '', loginErr: '', loginNote: '', resendAt: 0, busy: false,
       q: '', cat: '전체', flash: null, pendingDel: null, pendingUserDel: null, form: blankForm(), issue: blankIssue(), issueOpen: false,
       deptNew: '', deptErr: '', deptEdit: null, deptEditName: '', deptDel: null,
-      pq: '', pcat: '전체', psort: 'new', pform: blankPick(), pdel: null };
+      pq: '', pcat: '전체', psort: 'new', pform: blankPick(), pdel: null, vw: null };
   }
   var ui = freshUi();
   function flash(msg, isErr) { ui.flash = { msg: msg, err: !!isErr }; }
@@ -759,7 +760,7 @@
         return '<a class="tab" href="#' + t[0] + '"' + (r === t[0] ? ' aria-current="page"' : '') + '>' + t[1] + badge + '</a>';
       }).join('') + '<span class="ind" aria-hidden="true"></span></nav>';
     var body = r === 'admin' ? tabSvc(rows) : r === 'admin-requests' ? tabReq(reqs) : r === 'admin-depts' ? tabDepts() : tabUsers();
-    return '<div class="wrap">' + head + body + '</div>' + (r === 'admin' ? svcDrawer() : r === 'admin-users' ? issueDrawer() : '');
+    return '<div class="wrap">' + head + body + '</div>' + (r === 'admin' ? svcDrawer() + viewersDrawer() : r === 'admin-users' ? issueDrawer() : '');
   }
   function sw(act, id, on, label, disabled) {
     return '<button class="swb" type="button" role="switch" aria-checked="' + !!on + '" aria-label="' + esc(label) + '" data-act="' + act + '" data-id="' + esc(id) + '"' + (disabled ? ' disabled' : '') + '><span class="sw"></span></button>';
@@ -777,13 +778,57 @@
     var allowed = s.allowed_emails || [];
     return '<tr class="' + (s.is_public ? '' : 'off') + '"><td><div class="svc-c">' + iconHtml(s.name, s.icon, true) + '<div><b>' + esc(s.name) + '</b><a class="host-l" href="' + esc(s.url) + '" target="_blank" rel="noopener noreferrer">' + esc(hostOf(s.url)) + '</a></div></div></td>' +
       '<td><span class="kb kb-' + t + '">' + KIND[t].label + '</span></td>' +
-      '<td><div>' + esc(groupText(s.groups, allowed)) + '</div><div class="sub2">직원 ' + viewers + '명' + (allowed.length ? ', 개별 허용 ' + allowed.length + '명' : '') + '</div></td>' +
+      '<td><div>' + esc(groupText(s.groups, allowed)) + '</div><div class="sub2">직원 ' + viewers + '명' + (allowed.length ? ', 개별 허용 ' + allowed.length + '명' : '') +
+        ' <button class="vw-more" type="button" data-act="viewersOpen" data-id="' + id + '" aria-label="' + esc(s.name) + ' 볼 수 있는 사람 자세히 보기">자세히 보기</button></div></td>' +
       '<td class="nowrap">' + esc(ownerName(s.owner_email)) + '</td>' +
       '<td>' + sw('togglePublic', s.id, s.is_public, s.name + ' 포털에 공개', ui.busy) + '</td>' +
       '<td>' + (conf
         ? '<span class="acts"><span class="sub2">삭제할까요?</span><button class="btn btn-danger btn-sm" type="button" data-act="delYes" data-id="' + id + '"' + dis() + '>삭제</button><button class="btn-t btn-sm" type="button" data-act="delNo">취소</button></span>'
         : '<span class="acts"><button class="btn btn-o btn-sm" type="button" data-act="edit" data-id="' + id + '">고치기</button><button class="btn-t btn-sm muted" type="button" data-act="delAsk" data-id="' + id + '">삭제</button></span>') +
       '</td></tr>';
+  }
+  // 서비스를 볼 수 있는 사람 자세히 보기: 부서별, 개별 허용, 관리자로 나눠 한 사람은 한 번만 보여 줍니다
+  function viewersDrawer() {
+    var s = ui.vw && svcById(ui.vw);
+    if (!s) return '';
+    var g = s.groups || [], allowed = s.allowed_emails || [], all = g.indexOf('all') >= 0, seen = {};
+    var active = data.members.filter(function (m) { return m.active; });
+    var total = active.filter(function (m) { return canView(m, s); }).length;
+    var byName = function (a, b) { return a.name.localeCompare(b.name, 'ko'); };
+    var take = function (list) { return list.filter(function (m) { if (seen[m.email]) return false; seen[m.email] = 1; return true; }).sort(byName); };
+    var person = function (m, showDept, note) {
+      return '<li><span><b>' + esc(m.name) + '</b><small>' + esc(m.email) + '</small></span><span class="vw-r">' +
+        (note ? '<span class="vw-note">' + esc(note) + '</span>' : '') + (showDept && m.dept ? '<span class="kb">' + esc(m.dept) + '</span>' : '') + '</span></li>';
+    };
+    var sec = function (title, sub, items) {
+      return '<section class="vw-sec"><h3>' + esc(title) + '<span>' + sub + '</span></h3>' +
+        (items.length ? '<ul class="vw-list">' + items.join('') + '</ul>' : '<p class="hint">해당하는 직원이 없습니다.</p>') + '</section>';
+    };
+    var out = [];
+    var depts = all ? groups().concat(active.map(function (m) { return m.dept; }).filter(function (d, i, a) { return d && groups().indexOf(d) < 0 && a.indexOf(d) === i; })) : g;
+    depts.forEach(function (d) {
+      var list = take(active.filter(function (m) { return m.dept === d; }));
+      if (all && !list.length) return;
+      out.push(sec((all ? '' : '부서 · ') + d, list.length + '명', list.map(function (m) { return person(m, false); })));
+    });
+    if (allowed.length) {
+      var items = [];
+      allowed.forEach(function (e) {
+        var m = memberBy(e);
+        if (!m) items.push('<li><span><b>' + esc(e) + '</b><small>포털 계정이 없습니다</small></span></li>');
+        else if (!m.active) items.push(person(m, true, '사용 중지'));
+        else if (!seen[m.email]) { seen[m.email] = 1; items.push(person(m, true)); }
+      });
+      if (items.length) out.push(sec('개별 허용', allowed.length + '명', items));
+    }
+    var admins = take(active.filter(function (m) { return m.role === 'admin'; }));
+    if (admins.length) out.push(sec('관리자', '부서와 상관없이 볼 수 있음', admins.map(function (m) { return person(m, true); })));
+    var lead = '<div class="vw-sum"><b>직원 ' + total + '명</b>이 볼 수 있습니다.' + (all ? ' 전체 직원에게 열려 있어 부서별로 보여 드립니다.' : '') +
+      (s.is_public ? '' : '<br><span class="vw-off">지금은 공개가 꺼져 있어 아무에게도 보이지 않습니다. 공개를 켜면 아래 직원에게 보입니다.</span>') +
+      '<br><small>사용 중지된 계정은 빼고 셉니다.</small></div>';
+    var foot = (svcCanEdit(s) ? '<button class="btn btn-o" type="button" data-act="viewersEdit" data-id="' + esc(s.id) + '">볼 수 있는 사람 바꾸기</button>' : '') +
+      '<button class="btn btn-p" type="button" data-act="drawerClose">닫기</button>';
+    return drawerHtml(esc(s.name) + ' · 볼 수 있는 사람', 'viewers', lead + out.join(''), foot);
   }
   function drawerHtml(title, submit, body, foot) {
     return '<div class="drw' + (stillDrawer ? ' still' : '') + '"><div class="scrim" data-act="drawerClose"></div>' +
@@ -1003,6 +1048,7 @@
     });
   }
   function enter() {
+    LOCAL.del(PENDING_KEY);
     var email = String((session && session.user && session.user.email) || '').toLowerCase();
     return sb.from('members').select('*').eq('email', email).maybeSingle().then(function (res) {
       unwrap(res);
@@ -1071,7 +1117,11 @@
     sb.auth.getSession().then(function (res) {
       session = res && res.data && res.data.session;
       if (session) return enter();
-      phase = 'ready'; render(); focusId('lg-email');
+      var pend = null; try { pend = JSON.parse(LOCAL.get(PENDING_KEY) || 'null'); } catch (e) {}
+      if (pend && pend.email && Date.now() - pend.t < CODE_MIN * 60000) {
+        ui.step = 'code'; ui.email = pend.email; ui.resendAt = pend.resendAt || 0; ui.loginNote = '이미 보낸 인증번호를 입력하면 됩니다.';
+      } else LOCAL.del(PENDING_KEY);
+      phase = 'ready'; render(); focusId(ui.step === 'code' ? 'lg-code' : 'lg-email');
     }).catch(function (e) { phase = 'ready'; ui.loginErr = errMsg(e); render(); });
   }
 
@@ -1108,9 +1158,12 @@
     },
     formOpen: function () { ui.form = blankForm(); ui.form.open = true; ui.flash = null; ui.pendingDel = null; render(); focusId('rg-url'); },
     formBack: function () { var raw = ui.form.raw; ui.form = blankForm(); ui.form.open = true; ui.form.raw = raw; render(); focusId('rg-url'); },
+    viewersOpen: function (el) { ui.vw = el.dataset.id; ui.flash = null; ui.pendingDel = null; render(); var x = $app.querySelector('.drawer .x'); if (x) x.focus(); },
+    viewersEdit: function (el) { ui.vw = null; ACT.edit(el); },
     drawerClose: function () {
       var d = $app.querySelector('.drw');
       var finish = function () {
+        if (ui.vw) { var id = ui.vw; ui.vw = null; render(); var bb = $app.querySelector('[data-act="viewersOpen"][data-id="' + id + '"]'); if (bb) bb.focus(); return; }
         if (ui.issueOpen) { ui.issueOpen = false; ui.issue = blankIssue(); } else if (ui.pform.open) ui.pform = blankPick(); else ui.form = blankForm();
         render(); var b = $app.querySelector('[data-act="formOpen"],[data-act="issueOpen"],[data-act="pickOpen"]'); if (b) b.focus();
       };
@@ -1167,7 +1220,7 @@
       }).then(function () { likeBusy[id] = false; });
     },
     logout: function () { ui.busy = true; render(); signOutWith(''); },
-    changeEmail: function () { ui.step = 'email'; ui.loginErr = ''; ui.loginNote = ''; render(); focusId('lg-email'); },
+    changeEmail: function () { LOCAL.del(PENDING_KEY); ui.step = 'email'; ui.loginErr = ''; ui.loginNote = ''; render(); focusId('lg-email'); },
     resend: function () {
       if (Date.now() < ui.resendAt || ui.busy) return;
       sendOtp(ui.email, '새 인증번호를 보냈습니다. 방금 받은 번호를 ' + CODE_MIN + '분 안에 입력하세요.');
@@ -1347,6 +1400,8 @@
         // 발급되지 않은 메일도 같은 화면을 보여 줘서, 어떤 메일이 발급됐는지 밖에서 알 수 없게 합니다.
         ui.step = 'code'; ui.email = email; ui.resendAt = Date.now() + RESEND * 1000; ui.loginErr = '';
         ui.loginNote = okNote || '';
+        // 메일 앱에 다녀오는 사이 화면이 새로 열려도 인증번호 입력 단계로 돌아오게 잠깐 기억
+        LOCAL.set(PENDING_KEY, JSON.stringify({ email: email, t: Date.now(), resendAt: ui.resendAt }));
       }
       render();
       focusId(ui.step === 'code' ? 'lg-code' : 'lg-email');
