@@ -45,6 +45,8 @@
 | `docs/c1report-api.md` | 관제 리포트 API 명세 |
 | `qupid/index.html` | 큐피드 운영 통계 페이지. 통계 데이터는 들어 있지 않고, 로그인 후 DB에서 받아 그립니다 |
 | `supabase/upgrade-qupid.sql` | 큐피드 통계 표와 '이 페이지를 볼 수 있는지' 규칙 |
+| `games/` | 미니게임 화면. `catalog.js`(게임 목록), `core.js`(공통 틀: 로그인, 시작·이어 하기, 시계, 순위표), `<게임>/game.js`(게임마다 판 그리기) |
+| `supabase/upgrade-games.sql` | 미니게임 표(게임, 문제, 기록)와 정답 확인·순위 함수. 문제는 들어 있지 않습니다 |
 | `assets/n2soft-logo.png` | 회사 로고 |
 | `assets/favicon.ico` 외 아이콘 | 브라우저 탭·홈 화면 아이콘 |
 | `assets/og-image.png` | 링크 공유 미리보기 이미지 (1200×630) |
@@ -178,6 +180,25 @@ Gmail은 하루에 보낼 수 있는 양이 정해져 있습니다. 일반 Gmail
 - 메일이 오면 연결된 것입니다.
 - 받은 편지함에 없으면 스팸함을 확인하세요. 스팸으로 분류되면 회사 메일 관리자에게 발송 계정 주소를 허용 목록에 넣어 달라고 요청하세요.
 
+**4-5. (선택) 회사 메일(비즈메카)로 보내기**
+
+Gmail 대신 회사 메일 계정(예: support@ 계정)으로 인증번호를 보낼 수 있습니다. 직원 메일함도 비즈메카라 사내 메일로 도착해 스팸으로 빠질 일이 줄어듭니다.
+Supabase 로그인 서버는 프로젝트 지역(시드니)에 있어서, 비즈메카 '접속 허용 국가'가 대한민국이면 SMTP 설정만 바꿔서는 보낼 수 없습니다. 그래서 **Send Email Hook**으로 서울 리전의 Edge Function `auth-mail`이 대신 보냅니다.
+
+1. **비즈메카:** 보낼 계정으로 웹메일에 들어가 **환경설정 → POP3/IMAP 비밀번호 설정**에서 비밀번호를 정합니다(회사의 POP3/IMAP 권한 서비스 필요. 관제 리포트와 같음).
+2. **함수 배포:** **Edge Functions → Deploy a new function → Via Editor**, 이름 `auth-mail`, 내용은 `supabase/functions/auth-mail/index.ts` 전체 → **Deploy**. 배포 뒤 함수 설정에서 **Verify JWT(Enforce JWT verification)를 끕니다**(대신 훅 서명을 확인합니다).
+3. **비밀 값(Edge Functions → Secrets):** `AUTH_MAIL_USER` = 보낼 계정 주소, `AUTH_MAIL_PASS` = 1번의 POP3/IMAP 비밀번호.
+   보낼 계정은 웹메일에 로그인되는 **실제 계정**이어야 합니다. support@ 같은 그룹 메일은 로그인할 수 없으니, 답장을 그리로 받으려면 `AUTH_MAIL_REPLY_TO` = 그룹 메일 주소를 넣습니다.
+4. **훅 만들기:** **Authentication → Hooks → Add hook → Send Email hook**, 종류 **HTTPS**, 주소는
+   `config.js의 SUPABASE_URL` + `/functions/v1/auth-mail?forceFunctionRegion=ap-northeast-2`
+   **Generate secret**으로 만든 값(`v1,whsec_`로 시작)을 복사해 Secrets에 `SEND_EMAIL_HOOK_SECRET`으로 넣은 뒤, 훅을 켜고 저장합니다.
+5. **시험:** 로그아웃 후 인증번호를 받아 봅니다. 보낸 사람이 회사 계정이면 성공입니다. **Edge Functions → auth-mail → Logs**에 `auth-mail sent … region=ap-northeast-2`가 남습니다(인증번호와 비밀번호는 기록하지 않음).
+6. **되돌리기:** 문제가 있으면 **Authentication → Hooks**에서 Send Email hook을 끄면 곧바로 4-2의 Gmail 발송으로 돌아갑니다. Gmail 설정은 지우지 말고 두세요.
+
+- 훅을 켜 두는 동안에는 **Emails → Templates**의 메일 문구를 쓰지 않습니다. 문구는 `auth-mail/index.ts`의 `mailHtml`에서 바꿉니다(제목, 복사하기 버튼 포함 같은 내용).
+- 훅 주소에 `forceFunctionRegion`이 빠져도 함수가 스스로 서울 리전으로 넘겨 보냅니다. 그래도 주소에는 꼭 넣어 두세요.
+- 4-3의 시간당 발송 한도(Rate Limits)는 훅을 써도 그대로 적용됩니다.
+
 **⑤ 사이트 주소 등록**
 
 **Authentication → URL Configuration**의 **Site URL**에 포털 주소를 넣습니다. 예: `https://portal.n2soft.co.kr/` (회사 도메인 연결 전에는 `https://<계정>.github.io/n2soft-portal/`)
@@ -287,6 +308,20 @@ SUPABASE_KEY: 'sb_publishable_...',
 - **선물 사진:** 선물 목록, 라운드 머리, 당첨 카드, 당첨자 보기, 끝 화면에 선물 사진이 함께 나옵니다. 사진은 따로 받은 '선물 사진 입력' SQL로 DB에 넣습니다(선물 목록이 드러나므로 공개 저장소에는 올리지 않음).
 - **처음 설치:** SQL Editor에서 `supabase/upgrade-gift.sql` 을 실행한 뒤, 따로 받은 '선물 목록 입력' SQL(선물, 등수, 고정 라운드)과 '선물 사진 입력' SQL을 실행합니다. 선물 목록과 가격은 공개 저장소에 올리지 않습니다. 관리 콘솔 → 서비스 등록에서 주소 `https://portal.n2soft.co.kr/gift/`, 로그인 방식 'N2 패스'로 등록합니다.
 - **개인정보:** 배송지는 배송에만 씁니다. 배송이 끝나면 관리 → '처음부터 다시'(확인 글자 `초기화`)로 참가자·결과·배송지를 모두 지웁니다.
+
+### 미니게임 (`/games/`)
+
+상단 메뉴의 **미니게임**(휴대폰에서는 '게임')입니다. 포털에 로그인한 직원 누구나 할 수 있고, 기록은 직원 모두가 보는 순위표에 올라갑니다.
+
+- **슬리더링크:** 점과 점 사이에 선을 그어 고리 하나를 만드는 퍼즐입니다. 난이도는 쉬움(5×5), 보통(7×7), 어려움(10×10)이고, 난이도마다 40문제가 있습니다. 모든 문제는 답이 하나뿐인지 미리 확인했습니다.
+- **조작:** 변을 누르면 선 → X(선이 없다는 표시) → 빈칸 순서로 바뀝니다. PC에서는 오른쪽 클릭이 X입니다. 점에서 점으로 끌면 선이 이어집니다.
+- **힌트는 없습니다.** '초기화'(그린 선을 모두 지움, 시간은 계속 흐름)와 '새 문제'만 있습니다. 둘레의 선 수가 숫자와 같아진 칸은 숫자가 옅어지는데, 내가 그린 선만 세는 것이라 정답인지 알려 주지는 않습니다.
+- **이어 하기:** 창을 닫았다가 같은 기기·브라우저로 다시 들어오면 그리던 선이 그대로 있고, 시간은 처음 시작한 때부터 계속 흐릅니다.
+- **순위:** 사람마다 난이도별로 가장 빠른 기록 하나로 정합니다. 같은 기록이면 먼저 세운 사람이 위입니다. 미니게임 첫 화면에는 난이도별 1~3위가, 게임 화면에는 20위까지와 내 순위가 나옵니다. 비활성 계정은 순위에서 빠집니다.
+- **공정성:** 시간은 화면이 아니라 서버 시계로 잽니다('시작하기'를 누른 때부터 정답을 낸 때까지). 정답도 서버가 확인하는데, DB에는 정답이 아니라 정답의 지문(sha256)만 있어서 DB를 봐도 답을 알 수 없습니다. 2초보다 빠른 기록은 받지 않고, 한 판에 정답 확인은 30번, 하루 500판까지입니다.
+- **문제 고르기:** 아직 안 푼 문제를 먼저 냅니다. 다 풀면 푼 문제가 다시 나옵니다. 문제를 더 넣고 싶으면 따로 받은 '문제 입력' SQL처럼 추가 SQL을 받아 실행합니다(같은 문제는 두 번 들어가지 않음).
+- **기록 지우기:** 시험 삼아 남긴 기록을 지우려면 SQL Editor에서 `delete from public.game_runs where game = 'slitherlink';`(슬리더링크 기록 전부) 또는 `delete from public.game_runs where email = '아이디@n2soft.co.kr';`(한 사람)를 실행합니다. 문제는 지워지지 않습니다.
+- **잠시 닫기:** `update public.game_defs set active = false where id = 'slitherlink';`를 실행하면 목록에서 사라지고 새로 시작할 수 없습니다. `true`로 바꾸면 기록 그대로 다시 열립니다.
 
 ## 큐피드 운영 통계
 
@@ -529,6 +564,34 @@ SUPABASE_KEY: 'sb_publishable_...',
 3. **Ctrl+F5**로 새로고침합니다. `index.html`이 `?v=…`을 붙여 새 파일을 불러옵니다.
 
 1번 전에 2번을 먼저 올려도 포털은 동작합니다. 그동안 N2 픽 메뉴는 관리자에게만 보이고, 들어가면 1번 안내가 나옵니다.
+
+## 미니게임 추가하기
+
+1. Supabase **SQL Editor**에서 `supabase/upgrade-games.sql`을 실행합니다. 여러 번 실행해도 기록은 지워지지 않습니다.
+2. 따로 받은 **'미니게임 문제 입력' SQL**을 실행합니다. 마지막 줄에 난이도별 `40`이 나오면 됩니다. 이 파일은 **GitHub에 올리지 않습니다**(공개 저장소라 문제가 드러남. 정답은 들어 있지 않음).
+3. GitHub 저장소에 `games`, `js`, `css`, `supabase` 폴더와 `index.html`, `README.md`를 끌어다 놓습니다. **`config.js`는 덮어쓰지 마세요.**
+4. **Ctrl+F5**로 새로고침하면 상단에 '미니게임'이 보입니다.
+
+1·2번 전에 3번을 먼저 올려도 포털은 그대로 동작하고, 미니게임에 들어가면 'DB 설정이 아직 없어요' 안내가 나옵니다.
+
+### 미니게임에 새 게임 붙이기 (개발자용)
+
+시작·이어 하기·시계·정답 내기·결과 창·순위표는 `games/core.js`가 모두 맡습니다. 새 게임은 '판을 그리고, 다 풀었는지 알리는' 일만 하면 됩니다.
+
+1. **목록:** `games/catalog.js`에 한 칸을 더합니다(`id`, `name`, `tagline`, `rules`, `score`, `levels`, `src`).
+2. **화면:** `games/<id>/game.js`를 만듭니다. 형식은 `games/slitherlink/game.js`와 같습니다.
+   ```js
+   N2G.register('<id>', {
+     mount: function (el, o) {
+       // o.puzzle: 서버가 준 문제, o.saved: 이어 할 때의 상태, o.level: 난이도
+       // 상태가 바뀔 때마다 o.onChange(상태), 다 풀면 o.onSolved(정답 문자열)
+       return { reset: function () {}, lock: function () {}, destroy: function () {} };
+     }
+   });
+   ```
+3. **DB:** `insert into public.game_defs (id, name, levels, lower_is_better) values ('<id>', '이름', array['easy','normal','hard'], true);`
+4. **문제:** 답이 하나뿐인 퍼즐이면 `game_puzzles`에 `data`(화면에 줄 문제 JSON)와 `answer_hash`(정답 문자열의 sha256)만 넣으면 서버 함수는 고칠 것이 없습니다. 정답 문자열은 `onSolved`가 보내는 값과 똑같아야 합니다.
+5. **점수로 겨루는 게임**(2048, 반응 속도 등)은 `lower_is_better`를 `false`, `catalog.js`의 `score`를 `'points'`로 둡니다. 순위표는 그대로 쓰되, 점수를 서버에서 확인하는 함수는 게임에 맞게 따로 만듭니다(화면이 보낸 점수를 그대로 믿으면 조작할 수 있음).
 
 ## v10으로 올리기 (화면 개편)
 

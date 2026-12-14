@@ -430,7 +430,10 @@ textarea.in{height:auto;min-height:96px;padding:12px 14px;line-height:1.55;resiz
   .top-in{gap:12px;height:58px}
   .brand span,.brand i{display:none}
   .brand img{height:21px}
-  .nav a{padding:0 10px}
+  .nav{overflow-x:auto;scrollbar-width:none;margin-right:-4px}
+  .nav::-webkit-scrollbar{display:none}
+  .nav a{padding:0 9px}
+  .nv-l{display:none}
   .hero-in{grid-template-columns:minmax(0,1fr);grid-template-areas:"hi" "pass" "find";row-gap:20px;padding-block:28px}
   .pass,.sk-pass{max-width:420px}
   .face{padding:18px 20px 16px}

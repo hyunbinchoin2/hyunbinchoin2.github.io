@@ -493,7 +493,8 @@
       '<a class="brand" href="#portal" aria-label="엔투소프트 통합 포털"><img src="' + LOGO + '" alt="N2SOFT"><i aria-hidden="true"></i><span>통합 포털</span></a>' +
       '<nav class="nav" aria-label="주요 메뉴"><a href="#portal"' + on(r === 'portal') + '>서비스</a>' +
         (!data.pickMissing || me.role === 'admin' ? '<a href="#pick"' + on(r === 'pick') + '>N2 픽</a>' : '') +
-        (isManager(me) ? '<a href="#admin"' + on(r.indexOf('admin') === 0) + '>관리 콘솔' + (pend ? '<span class="badge">' + pend + '</span><span class="sr">건 대기</span>' : '') + '</a>' : '') +
+        '<a href="games/"><span><span class="nv-l">미니</span>게임</span></a>' +
+        (isManager(me) ? '<a href="#admin"' + on(r.indexOf('admin') === 0) + '><span>관리<span class="nv-l"> 콘솔</span></span>' + (pend ? '<span class="badge">' + pend + '</span><span class="sr">건 대기</span>' : '') + '</a>' : '') +
       '</nav>' +
       '<div class="me"><button class="av" type="button" data-act="profile" aria-expanded="false" aria-controls="pmenu" aria-haspopup="true" aria-label="내 계정: ' + esc(me.name) + '">' + esc(me.name.charAt(0)) + '</button>' +
         '<div class="menu" id="pmenu" hidden><div class="m-who"><b>' + esc(me.name) + '</b><span>' + esc(me.email) + '</span><span class="m-tags"><em>' + esc(me.dept) + '</em><em>' + ROLE[me.role] + '</em></span></div>' +
