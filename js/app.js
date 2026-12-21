@@ -151,13 +151,13 @@
   var data = { members: [], services: [], requests: [], favs: [], locked: [], departments: [], deptMissing: false, v7: true, links: [], likes: [], pickMissing: false };
   var favServer = {};               // 즐겨찾기의 서버 저장 상태 (화면은 먼저 바꾸고 뒤에서 맞춥니다)
   var favChain = Promise.resolve();
-  function blankForm() { return { step: 'url', open: false, raw: '', err: '', url: '', host: '', icon: '', iconErr: '', name: '', desc: '', cat: CATS[0], groups: ['all'], users: [], editId: null, loginType: 'own', ssoAud: '' }; }
+  function blankForm() { return { step: 'url', open: false, raw: '', err: '', url: '', host: '', icon: '', iconErr: '', iconBusy: false, iconSite: false, name: '', desc: '', cat: CATS[0], groups: ['all'], users: [], editId: null, loginType: 'own', ssoAud: '' }; }
   function blankIssue() { return { email: '', name: '', dept: groups()[0], role: 'member', err: '' }; }
   function freshUi() {
     return { step: 'email', email: '', loginErr: '', loginNote: '', resendAt: 0, busy: false,
       q: '', cat: '전체', flash: null, pendingDel: null, pendingUserDel: null, form: blankForm(), issue: blankIssue(), issueOpen: false,
       deptNew: '', deptErr: '', deptEdit: null, deptEditName: '', deptDel: null,
-      pq: '', pcat: '전체', psort: 'new', pform: blankPick(), pdel: null, vw: null };
+      pq: '', pcat: '전체', psort: 'new', pform: blankPick(), pdel: null, vw: null, ifill: null };
   }
   var ui = freshUi();
   function flash(msg, isErr) { ui.flash = { msg: msg, err: !!isErr }; }
@@ -224,9 +224,10 @@
       if (a.id) key = '#' + cssEsc(a.id);
       else if (a.dataset && a.dataset.act) key = '[data-act="' + a.dataset.act + '"]' + (a.dataset.v != null ? '[data-v="' + cssEsc(a.dataset.v) + '"]' : '') + (a.dataset.id ? '[data-id="' + cssEsc(a.dataset.id) + '"]' : '');
     }
-    var dr = $app.querySelector('.dr-b');
+    var dr = $app.querySelector('.dr-b'), sel = null;
+    if (key && a && /^(INPUT|TEXTAREA)$/.test(a.tagName)) { try { if (a.selectionStart != null) sel = [a.selectionStart, a.selectionEnd]; } catch (e) {} }
     stillDrawer = !!$app.querySelector('.drw');
-    return { focus: key, drTop: dr ? dr.scrollTop : 0 };
+    return { focus: key, drTop: dr ? dr.scrollTop : 0, sel: sel };
   }
 
   /* ---------- 움직임 ---------- */
@@ -246,7 +247,13 @@
     document.body.classList.toggle('lock', !!dr);
     if (keep && !fresh) {
       if (dr && keep.drTop) dr.scrollTop = keep.drTop;
-      if (keep.focus) { var el = null; try { el = $app.querySelector(keep.focus); } catch (e) {} if (el && el !== document.activeElement) try { el.focus({ preventScroll: true }); } catch (e) {} }
+      if (keep.focus) {
+        var el = null; try { el = $app.querySelector(keep.focus); } catch (e) {}
+        if (el && el !== document.activeElement) {
+          try { el.focus({ preventScroll: true }); } catch (e) {}
+          if (keep.sel) try { el.setSelectionRange(keep.sel[0], keep.sel[1]); } catch (e) {}
+        }
+      }
     }
     if (viewKey === 'portal') afterPortal(fresh); else flyFrom = null;
     showToast();
@@ -765,7 +772,7 @@
         return '<a class="tab" href="#' + t[0] + '"' + (r === t[0] ? ' aria-current="page"' : '') + '>' + t[1] + badge + '</a>';
       }).join('') + '<span class="ind" aria-hidden="true"></span></nav>';
     var body = r === 'admin' ? tabSvc(rows) : r === 'admin-requests' ? tabReq(reqs) : r === 'admin-depts' ? tabDepts() : tabUsers();
-    return '<div class="wrap">' + head + body + '</div>' + (r === 'admin' ? svcDrawer() + viewersDrawer() : r === 'admin-users' ? issueDrawer() : '');
+    return '<div class="wrap">' + head + body + '</div>' + (r === 'admin' ? svcDrawer() + viewersDrawer() + ifillDrawer() : r === 'admin-users' ? issueDrawer() : '');
   }
   function sw(act, id, on, label, disabled) {
     return '<button class="swb" type="button" role="switch" aria-checked="' + !!on + '" aria-label="' + esc(label) + '" data-act="' + act + '" data-id="' + esc(id) + '"' + (disabled ? ' disabled' : '') + '><span class="sw"></span></button>';
@@ -773,7 +780,8 @@
   function tabSvc(rows) {
     var pub = rows.filter(function (s) { return s.is_public; }).length;
     var bar = '<div class="tbar"><p class="hint">' + (rows.length ? '공개 ' + pub + '개, 숨김 ' + (rows.length - pub) + '개. 직원 포털에는 공개를 켠 서비스만 보입니다.' : '서비스 주소를 넣어 첫 서비스를 등록하세요.') + '</p>' +
-      '<button class="btn btn-p" type="button" data-act="formOpen">' + I.plus + '서비스 등록</button></div>';
+      '<span class="tbar-acts">' + (rows.length ? '<button class="btn btn-o" type="button" data-act="ifillOpen">사이트 아이콘 채우기</button>' : '') +
+      '<button class="btn btn-p" type="button" data-act="formOpen">' + I.plus + '서비스 등록</button></span></div>';
     if (!rows.length) return bar + '<div class="empty"><p><b>아직 등록한 서비스가 없습니다.</b><br>서비스 등록을 누르고 주소만 넣으면 이름과 아이콘을 채워 드립니다.</p></div>';
     return bar + '<div class="tbl-wrap"><table class="tbl"><thead><tr><th scope="col">서비스</th><th scope="col">로그인 방식</th><th scope="col">볼 수 있는 사람</th><th scope="col">담당</th><th scope="col">공개</th><th scope="col">관리</th></tr></thead><tbody>' + rows.map(rowHtml).join('') + '</tbody></table></div>';
   }
@@ -880,9 +888,11 @@
       '<fieldset class="field"><legend>아이콘</legend><div class="icon-pick">' + Object.keys(ICONS).map(function (k) {
           return '<button type="button" class="ipk" data-act="pickIcon" data-v="i:' + k + '" aria-pressed="' + (f.icon === 'i:' + k) + '" aria-label="' + ICONS[k][0] + ' 아이콘" title="' + ICONS[k][0] + '">' + svgIcon(k, 20) + '</button>';
         }).join('') + '</div>' +
-        '<div class="tgs" style="margin-top:10px">' + tg('pickIcon', 'site', '사이트 아이콘', /^https?:/.test(f.icon)) + tg('pickIcon', 'letter', '이름 첫 글자', f.icon === '') +
-          '<input class="sr" type="file" id="rg-icon" accept="image/png,image/jpeg,image/gif,image/webp,image/svg+xml" data-upload="icon"><label class="tg' + (f.icon.indexOf('data:') === 0 ? ' on' : '') + '" for="rg-icon">이미지 올리기</label></div>' +
-        (f.iconErr ? '<p class="err" role="alert">' + esc(f.iconErr) + '</p>' : '<span class="hint">올린 이미지는 정사각형 128px로 줄여 저장합니다.</span>') +
+        '<div class="tgs" style="margin-top:10px">' +
+          (f.iconBusy ? '<button type="button" class="tg" disabled aria-busy="true"><span class="spin" aria-hidden="true"></span>사이트 아이콘 찾는 중…</button>'
+                      : tg('pickIcon', 'site', '사이트 아이콘', f.iconSite || /^https?:/.test(f.icon))) + tg('pickIcon', 'letter', '이름 첫 글자', f.icon === '') +
+          '<input class="sr" type="file" id="rg-icon" accept="image/png,image/jpeg,image/gif,image/webp,image/svg+xml" data-upload="icon"><label class="tg' + (f.icon.indexOf('data:') === 0 && !f.iconSite ? ' on' : '') + '" for="rg-icon">이미지 올리기</label></div>' +
+        (f.iconErr ? '<p class="err" role="alert">' + esc(f.iconErr) + '</p>' : '<span class="hint">사이트 아이콘은 서비스 주소에서 찾아 그림으로 저장합니다. 올린 이미지는 정사각형 128px로 줄여 저장합니다.</span>') +
       '</fieldset>' +
       '<fieldset class="field"><legend>분류</legend><div class="tgs">' + CATS.map(function (c) { return tg('formCat', c, c, f.cat === c); }).join('') + '</div></fieldset>' +
       '<fieldset class="field"><legend>볼 수 있는 사람</legend><div class="tgs">' + tg('formGroup', 'all', '전체 직원', f.groups.indexOf('all') >= 0) +
@@ -1130,6 +1140,114 @@
     }).catch(function (e) { phase = 'ready'; ui.loginErr = errMsg(e); render(); });
   }
 
+  /* ---------- 사이트 아이콘 찾기 (서버 함수 site-icon) ---------- */
+  // 받은 그림을 128px 정사각 PNG로 바꿉니다. 작은 아이콘(64px 이하)은 정수배로 키워 또렷하게 둡니다.
+  function toIconPng(src) {
+    return new Promise(function (ok, no) {
+      var img = new Image();
+      img.onload = function () {
+        var S = 128, c = document.createElement('canvas'); c.width = S; c.height = S;
+        var x = c.getContext('2d'), w = img.naturalWidth || S, h = img.naturalHeight || S, m = Math.max(w, h);
+        var k = m <= 64 ? Math.max(1, Math.floor(S / m)) : S / m;
+        x.imageSmoothingEnabled = m > 64;
+        x.drawImage(img, Math.round((S - w * k) / 2), Math.round((S - h * k) / 2), Math.round(w * k), Math.round(h * k));
+        var d = '', seen = false;
+        try {
+          var px = x.getImageData(0, 0, S, S).data;
+          for (var i = 3; i < px.length; i += 4) if (px[i] > 8) { seen = true; break; }
+          if (seen) d = c.toDataURL('image/png');
+        } catch (e) {}
+        if (!seen) return no(new Error('사이트 아이콘이 빈 그림입니다.'));
+        if (okIcon(d)) ok(d); else no(new Error('사이트 아이콘 그림을 읽지 못했습니다.'));
+      };
+      img.onerror = function () { no(new Error('브라우저가 읽을 수 없는 형식의 아이콘입니다.')); };
+      img.src = src;
+    });
+  }
+  function iconFnError(err) {
+    var res = err && err.context, gone = '서버 함수(site-icon)가 아직 배포되지 않았습니다. 설치 안내를 확인해 주세요.';
+    if (res && typeof res.json === 'function') {
+      var st = res.status;
+      return res.json().then(function (j) {
+        if (st === 404 && !(j && j.error)) return gone;
+        return (j && (j.error || j.message)) || ('아이콘을 찾지 못했습니다. (' + st + ')');
+      }, function () { return st === 404 ? gone : '아이콘을 찾지 못했습니다. (' + st + ')'; });
+    }
+    var m = String((err && err.message) || err || '');
+    return Promise.resolve(/Failed to send|fetch/i.test(m) ? '서버 함수(site-icon)에 연결하지 못했습니다. 배포 상태를 확인해 주세요.' : (m || '아이콘을 찾지 못했습니다.'));
+  }
+  // 서비스 주소에서 아이콘을 찾아 128px PNG(data URL)로 돌려줍니다. 함수가 없거나 권한이 없으면 e.fatal.
+  function findSiteIcon(url) {
+    return Promise.resolve().then(function () {
+      return sb.functions.invoke('site-icon', { body: { url: url }, region: 'ap-northeast-2' });
+    }).catch(function (e) { return { error: e }; }).then(function (res) {
+      if (res.error) return iconFnError(res.error).then(function (m) { var e = new Error(m); e.fatal = /배포|연결하지 못|담당자나 관리자|로그인/.test(m); throw e; });
+      var d = res.data || {};
+      if (!d.ok || !d.data) throw new Error(d.error || '아이콘을 찾지 못했습니다.');
+      return toIconPng(d.data);
+    });
+  }
+  // 등록·고치기 화면: quiet이면(등록 직후 자동) 실패해도 조용히 지금 아이콘을 둡니다.
+  function siteIconFor(f, quiet) {
+    if (f.iconBusy || !f.url) return;
+    var before = f.icon;
+    f.iconBusy = true; f.iconErr = ''; render();
+    findSiteIcon(f.url).then(function (d) {
+      if (ui.form !== f || (quiet && f.icon !== before)) return;
+      f.icon = d; f.iconSite = true;
+    }, function (e) {
+      if (ui.form !== f || quiet) return;
+      if (e.fatal && /배포|연결하지 못/.test(e.message)) { f.icon = originOf(f.url) + '/favicon.ico'; f.iconSite = false; f.iconErr = e.message + ' 우선 사이트 주소의 /favicon.ico를 씁니다.'; return; }
+      f.iconErr = e.message + ' 아래 기호 아이콘을 고르거나 이미지를 올려 주세요.';
+    }).then(function () { if (ui.form === f) { f.iconBusy = false; render(); } });
+  }
+  function iconLoads(src) {
+    return new Promise(function (ok) {
+      var img = new Image(), done = false, fin = function (v) { if (!done) { done = true; ok(v); } };
+      try { img.referrerPolicy = 'no-referrer'; } catch (e) {}
+      img.onload = function () { fin(img.naturalWidth > 0); };
+      img.onerror = function () { fin(false); };
+      setTimeout(function () { fin(false); }, 8000);
+      img.src = src;
+    });
+  }
+
+  // 사이트 아이콘 채우기: 아이콘이 없거나(이름 첫 글자) 사이트 아이콘이 열리지 않는 서비스를 골라 한꺼번에 찾습니다.
+  var IKIND = { none: ['아이콘 없음', '지금은 이름 첫 글자가 보입니다'], broken: ['사이트 아이콘이 열리지 않음', '지금은 이름 첫 글자가 보입니다'], symbol: ['기호 아이콘', '바꾸고 싶은 것만 고르세요'] };
+  function ifillRow(F, it) {
+    var s = svcById(it.id); if (!s) return '';
+    var res = it.st === 'busy' ? '<span class="if-st"><span class="spin" aria-hidden="true"></span>찾는 중</span>'
+      : it.st === 'found' ? '<span class="if-st ok"><span class="if-arrow" aria-hidden="true">→</span>' + iconHtml(s.name, it.icon, true) + '<span class="sr">새 아이콘을 </span>찾았습니다</span>'
+      : it.st === 'fail' ? '<span class="if-st bad">' + esc(it.err) + '</span>' : '';
+    return '<li class="if-row' + (it.st ? ' is-' + it.st : '') + '"><label class="if-ck"><input type="checkbox" data-act="ifillSel" data-id="' + esc(s.id) + '"' + (it.sel ? ' checked' : '') + (F.phase === 'search' || ui.busy ? ' disabled' : '') + '>' +
+      iconHtml(s.name, s.icon, true) + '<span class="if-n"><b>' + esc(s.name) + '</b><small>' + esc(hostOf(s.url)) + '</small></span></label>' + res + '</li>';
+  }
+  function ifillDrawer() {
+    var F = ui.ifill; if (!F) return '';
+    var title = '사이트 아이콘 채우기', close = '<button class="btn btn-o" type="button" data-act="drawerClose">' + (F.phase === 'search' ? '그만하기' : '닫기') + '</button>';
+    if (F.phase === 'scan') return drawerHtml(title, 'ifillFind', '<p class="if-wait" role="status"><span class="spin" aria-hidden="true"></span>서비스 아이콘이 잘 보이는지 확인하는 중…</p>', close);
+    var sel = F.items.filter(function (it) { return it.sel; });
+    var todo = sel.filter(function (it) { return it.st !== 'found'; });
+    var found = sel.filter(function (it) { return it.st === 'found'; });
+    var lead = '<p class="hint">서비스 주소에서 사이트 아이콘(파비콘)을 찾아 넣습니다. 찾은 아이콘은 그림으로 저장해서, 사이트 사정과 상관없이 늘 보입니다. 사내망에서만 열리는 서비스는 찾을 수 없으니 고치기에서 기호 아이콘을 고르거나 이미지를 올려 주세요.</p>' +
+      (F.hidden ? '<p class="hint">아이콘이 이미 잘 보이는 서비스 ' + F.hidden + '개는 뺐습니다.</p>' : '');
+    var secs = ['none', 'broken', 'symbol'].map(function (k) {
+      var list = F.items.filter(function (it) { return it.kind === k; }); if (!list.length) return '';
+      var all = list.every(function (it) { return it.sel; });
+      return '<section class="if-sec"><div class="if-h"><h3>' + IKIND[k][0] + '<span>' + list.length + '개 · ' + IKIND[k][1] + '</span></h3>' +
+        '<button class="btn-t btn-sm" type="button" data-act="ifillGroup" data-v="' + k + '"' + (F.phase === 'search' || ui.busy ? ' disabled' : '') + '>' + (all ? '모두 빼기' : '모두 고르기') + '</button></div>' +
+        '<ul class="if-list">' + list.map(function (it) { return ifillRow(F, it); }).join('') + '</ul></section>';
+    }).join('');
+    var body = lead + (F.items.length ? secs : '<div class="empty"><p><b>모든 서비스에 아이콘이 잘 보입니다.</b><br>채울 서비스가 없습니다.</p></div>') +
+      (F.note ? '<p class="if-note' + (F.noteErr ? ' err' : '') + '" role="' + (F.noteErr ? 'alert' : 'status') + '">' + esc(F.note) + '</p>' : '');
+    var busy = F.phase === 'search', primary;
+    if (busy) primary = '<button class="btn btn-p" type="submit" disabled><span class="spin" aria-hidden="true"></span>찾는 중… ' + F.done + '/' + F.total + '</button>';
+    else if (found.length) primary = (todo.length ? '<button class="btn btn-o" type="submit"' + dis() + '>남은 ' + todo.length + '개 찾기</button>' : '') +
+      '<button class="btn btn-p" type="button" data-act="ifillSave"' + dis() + '>' + (ui.busy ? '<span class="spin" aria-hidden="true"></span>저장 중…' : '찾은 ' + found.length + '개 저장') + '</button>';
+    else primary = F.items.length ? '<button class="btn btn-p" type="submit"' + (todo.length && !ui.busy ? '' : ' disabled') + '>선택한 ' + todo.length + '개 찾기</button>' : '';
+    return drawerHtml(title, 'ifillFind', body, close + primary);
+  }
+
   /* ---------- 아이콘 이미지 올리기 ---------- */
   function readIcon(file) {
     var f = ui.form;
@@ -1143,7 +1261,7 @@
       c.getContext('2d').drawImage(img, (S - w * k) / 2, (S - h * k) / 2, w * k, h * k);
       URL.revokeObjectURL(src);
       var d = ''; try { d = c.toDataURL('image/png'); } catch (e) {}
-      if (okIcon(d)) { f.icon = d; f.iconErr = ''; } else f.iconErr = '이미지를 읽지 못했습니다. 다른 파일로 해 보세요.';
+      if (okIcon(d)) { f.icon = d; f.iconErr = ''; f.iconSite = false; } else f.iconErr = '이미지를 읽지 못했습니다. 다른 파일로 해 보세요.';
       render();
     };
     img.onerror = function () { URL.revokeObjectURL(src); f.iconErr = '이미지를 읽지 못했습니다. 다른 파일로 해 보세요.'; render(); };
@@ -1168,6 +1286,7 @@
     drawerClose: function () {
       var d = $app.querySelector('.drw');
       var finish = function () {
+        if (ui.ifill) { ui.ifill = null; render(); var bf = $app.querySelector('[data-act="ifillOpen"]'); if (bf) bf.focus(); return; }
         if (ui.vw) { var id = ui.vw; ui.vw = null; render(); var bb = $app.querySelector('[data-act="viewersOpen"][data-id="' + id + '"]'); if (bb) bb.focus(); return; }
         if (ui.issueOpen) { ui.issueOpen = false; ui.issue = blankIssue(); } else if (ui.pform.open) ui.pform = blankPick(); else ui.form = blankForm();
         render(); var b = $app.querySelector('[data-act="formOpen"],[data-act="issueOpen"],[data-act="pickOpen"]'); if (b) b.focus();
@@ -1316,8 +1435,43 @@
     formUserRm: function (el) { ui.form.users = ui.form.users.filter(function (x) { return x !== el.dataset.v; }); render(); },
     pickIcon: function (el) {
       var v = el.dataset.v, f = ui.form;
-      f.icon = v === 'site' ? originOf(f.url) + '/favicon.ico' : v === 'letter' ? '' : v;
+      if (v === 'site') return siteIconFor(f, false);
+      if (f.iconBusy) return;
+      f.icon = v === 'letter' ? '' : v; f.iconSite = false;
       f.iconErr = ''; render();
+    },
+    ifillOpen: function () {
+      var F = { phase: 'scan', items: [], hidden: 0, note: '', noteErr: false, done: 0, total: 0, run: 0 };
+      ui.ifill = F; ui.flash = null; ui.pendingDel = null; render();
+      Promise.all(myRows().map(function (s) {
+        var v = s.icon || '';
+        if (!v) return { s: s, kind: 'none' };
+        if (/^i:/.test(v)) return { s: s, kind: 'symbol' };
+        if (/^data:/.test(v)) return { s: s, kind: '' };
+        return iconLoads(v).then(function (ok) { return { s: s, kind: ok ? '' : 'broken' }; });
+      })).then(function (rs) {
+        if (ui.ifill !== F) return;
+        rs.forEach(function (r) { if (r.kind) F.items.push({ id: r.s.id, kind: r.kind, sel: r.kind !== 'symbol', st: '', icon: '', err: '' }); else F.hidden++; });
+        F.phase = 'ready'; render();
+        var b = $app.querySelector('.drawer [type=submit]:not([disabled])') || $app.querySelector('.drawer .x'); if (b) b.focus();
+      });
+    },
+    ifillSel: function (el) {
+      var F = ui.ifill; if (!F || F.phase === 'search' || ui.busy) return;
+      F.items.forEach(function (it) { if (it.id === el.dataset.id) it.sel = !it.sel; }); render();
+    },
+    ifillGroup: function (el) {
+      var F = ui.ifill; if (!F || F.phase === 'search' || ui.busy) return;
+      var list = F.items.filter(function (it) { return it.kind === el.dataset.v; }), all = list.every(function (it) { return it.sel; });
+      list.forEach(function (it) { it.sel = !all; }); render();
+    },
+    ifillSave: function () {
+      var F = ui.ifill; if (!F || F.phase === 'search') return;
+      var list = F.items.filter(function (it) { return it.sel && it.st === 'found'; });
+      if (!list.length) return;
+      run(function () {
+        return Promise.all(list.map(function (it) { return sb.from('services').update({ icon: it.icon }).eq('id', it.id).then(unwrap); }));
+      }, '서비스 ' + list.length + '개에 사이트 아이콘을 넣었습니다.', function () { ui.ifill = null; });
     },
     togglePublic: function (el) {
       var s = svcById(el.dataset.id); if (!svcCanEdit(s)) return;
@@ -1327,7 +1481,7 @@
     },
     edit: function (el) {
       var s = svcById(el.dataset.id); if (!svcCanEdit(s)) return;
-      ui.form = { step: 'detail', open: true, raw: '', err: '', url: s.url, host: hostOf(s.url), icon: s.icon || '', iconErr: '', name: s.name, desc: s.description || '', cat: s.category, groups: s.groups.slice(), users: s.allowed_emails.slice(), editId: s.id, loginType: loginType(s), ssoAud: s.sso_audience || guessAud(hostOf(s.url)) };
+      ui.form = { step: 'detail', open: true, raw: '', err: '', url: s.url, host: hostOf(s.url), icon: s.icon || '', iconErr: '', iconBusy: false, iconSite: false, name: s.name, desc: s.description || '', cat: s.category, groups: s.groups.slice(), users: s.allowed_emails.slice(), editId: s.id, loginType: loginType(s), ssoAud: s.sso_audience || guessAud(hostOf(s.url)) };
       ui.flash = null; ui.pendingDel = null; render(); focusId('rg-name');
     },
     delAsk: function (el) { ui.pendingDel = el.dataset.id; ui.flash = null; render(); },
@@ -1420,6 +1574,38 @@
   }
 
   var SUBMIT = {
+    // 사이트 아이콘 채우기: 고른 서비스의 아이콘을 3개씩 동시에 찾습니다.
+    ifillFind: function () {
+      var F = ui.ifill; if (!F || F.phase !== 'ready' && F.phase !== 'done') return;
+      var todo = F.items.filter(function (it) { return it.sel && it.st !== 'found'; });
+      if (!todo.length) return;
+      var run0 = ++F.run, stop = false, q = todo.slice();
+      F.phase = 'search'; F.note = ''; F.noteErr = false; F.done = 0; F.total = todo.length;
+      todo.forEach(function (it) { it.st = 'busy'; it.err = ''; });
+      render();
+      var alive = function () { return ui.ifill === F && F.run === run0; };
+      var next = function () {
+        if (!alive() || stop) return Promise.resolve();
+        var it = q.shift(); if (!it) return Promise.resolve();
+        var s = svcById(it.id);
+        return (s ? findSiteIcon(s.url) : Promise.reject(new Error('지워진 서비스입니다.'))).then(function (d) { it.st = 'found'; it.icon = d; }, function (e) {
+          if (e.fatal) {   // 함수가 없거나 권한 문제: 서비스마다 같은 말을 늘어놓지 않고 한 번만 알림
+            it.st = '';
+            if (!stop) { stop = true; F.note = e.message; F.noteErr = true; q.forEach(function (x) { x.st = ''; }); q = []; }
+            return;
+          }
+          it.st = 'fail'; it.err = e.message;
+        }).then(function () { F.done++; if (alive()) render(); return next(); });
+      };
+      Promise.all([next(), next(), next()]).then(function () {
+        if (!alive()) return;
+        F.phase = 'done';
+        var got = todo.filter(function (x) { return x.st === 'found'; }).length;
+        if (!F.note) F.note = got ? todo.length + '개 중 ' + got + '개를 찾았습니다. 아이콘을 확인하고 저장을 누르면 포털에 반영됩니다.' : '찾은 아이콘이 없습니다. 서비스마다 적힌 이유를 확인해 주세요.';
+        render();
+        var b = $app.querySelector('[data-act="ifillSave"]') || $app.querySelector('.drawer [type=submit]:not([disabled])'); if (b) b.focus();
+      });
+    },
     // N2 픽: 주소 확인 → 이름·추천 이유·분류
     pickFetch: function () {
       var f = ui.pform, r = parseUrl(f.raw);
@@ -1468,8 +1654,9 @@
       if (r.err) { f.err = r.err; render(); focusId('rg-url'); return; }
       var dup = data.services.filter(function (s) { return norm(s.url) === norm(r.url); })[0];
       if (dup) { f.err = '이미 등록된 주소입니다: ' + dup.name; render(); focusId('rg-url'); return; }
-      ui.form = { step: 'detail', open: true, raw: f.raw, err: '', url: r.url, host: r.host, icon: r.icon, iconErr: '', name: r.name, desc: '', cat: r.cat, groups: ['all'], users: [], editId: null, loginType: 'own', ssoAud: guessAud(r.host) };
+      ui.form = { step: 'detail', open: true, raw: f.raw, err: '', url: r.url, host: r.host, icon: r.icon, iconErr: '', iconBusy: false, iconSite: false, name: r.name, desc: '', cat: r.cat, groups: ['all'], users: [], editId: null, loginType: 'own', ssoAud: guessAud(r.host) };
       ui.flash = null; render(); focusId('rg-name');
+      if (!/^i:/.test(r.icon)) siteIconFor(ui.form, true);   // 이름으로 짐작한 기호가 없으면 사이트 아이콘을 바로 찾아 둠
     },
     save: function () {
       var f = ui.form, name = f.name.trim();

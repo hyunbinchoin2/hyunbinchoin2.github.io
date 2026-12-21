@@ -295,6 +295,27 @@ textarea.in{height:auto;min-height:96px;padding:12px 14px;line-height:1.55;resiz
 .amain .tabs{margin-top:28px}
 .tbar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:20px 0 12px}
 .tbar .hint{flex:1;min-width:220px}
+.tbar-acts{display:flex;gap:8px;flex-wrap:wrap}
+/* 사이트 아이콘 채우기 */
+.if-wait{display:flex;align-items:center;gap:10px;color:var(--ink2);padding:24px 0}
+.if-sec{margin-top:22px}
+.if-h{display:flex;align-items:flex-end;justify-content:space-between;gap:12px;padding-bottom:6px;border-bottom:1px solid var(--rule)}
+.if-h h3{font-size:15px;font-weight:600}
+.if-h h3 span{display:block;font-size:13px;font-weight:400;color:var(--mute);margin-top:2px}
+.if-list{list-style:none;margin:0;padding:0}
+.if-row{display:flex;align-items:center;gap:6px 12px;padding:8px 0;border-bottom:1px solid var(--rule);flex-wrap:wrap}
+.if-ck{display:flex;align-items:center;gap:12px;flex:1;min-width:0;min-height:44px;cursor:pointer}
+.if-ck input{width:18px;height:18px;flex:none;margin:0;accent-color:var(--ink)}
+.if-n{min-width:0}
+.if-n b{display:block;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.if-n small{display:block;font-size:13px;color:var(--mute);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.if-st{display:flex;align-items:center;gap:8px;font-size:14px;color:var(--ink2);flex:none}
+.if-st.ok{color:var(--ink);font-weight:600}
+.if-arrow{color:var(--mute);font-weight:400}
+.if-st.bad{flex:1 1 100%;padding-left:76px;font-size:13.5px;color:var(--err)}
+.if-row.is-found .if-ck>.tile{opacity:.45}
+.if-note{margin-top:18px;font-size:14px;color:var(--ink2)}
+.if-note.err{color:var(--err)}
 .tbar-form{display:flex;align-items:flex-start;gap:8px;flex-wrap:wrap;margin:20px 0 12px}
 .tbar-form .field{flex:1;max-width:340px}
 .tbar-form .in{height:44px}
