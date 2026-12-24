@@ -29,6 +29,7 @@
 
   /* ───── 현황 ───── */
   async function now() {
+    if (S.tab !== 'now') return;   // 기다리는 사이 다른 메뉴로 옮긴 경우
     S.month = S.month || V.monthOf(A.today);
     var t = A.today, here = A.upcoming.filter(function (b) { return b.check_in <= t; }), next = A.upcoming.filter(function (b) { return b.check_in > t; });
     put(failNote() + (vl() && !A.villas.some(function (v) { return v.active; }) ? '<div class="a-warn"><p><b>아직 직원에게 보이지 않아요.</b> 별장 소개를 채운 뒤 \'예약 받기\'를 켜 주세요.</p><a class="btn btn-o btn-sm" href="#admin/villa">별장 소개</a></div>' : '') +
@@ -56,7 +57,7 @@
   function find(id) { return [].concat(A.upcoming, S.mon ? S.mon.bookings : [], S.list || []).filter(function (b) { return b.id === id; })[0]; }
   function detail(b) {
     var row = function (k, v) { return v ? '<dt>' + k + '</dt><dd>' + v + '</dd>' : ''; }, on = b.status === 'confirmed';
-    V.drawer(b.name + (b.is_guest ? ' (외부 손님)' : ''), '<dl class="a-dl">' + row('상태', on ? '예약 확정' : '취소됨') + row('별장', esc(b.villa)) + row('입실', V.ymdw(b.check_in)) + row('퇴실', V.ymdw(b.check_out) + ' · ' + b.nights + '박') + row('인원', b.guests + '명') + row('부서', esc(b.dept)) + row('메일', esc(b.email)) + row('일수', b.is_guest ? '' : b.charge ? '차감함' : '차감 안 함') +
+    V.drawer(b.name + (b.is_guest ? ' (외부 손님)' : ''), '<dl class="a-dl">' + row('상태', on ? '예약 확정' : '취소됨') + row('별장', esc(b.villa)) + row('입실', V.ymdw(b.check_in)) + row('퇴실', V.ymdw(b.check_out) + ' · ' + V.split(b.nights, b.nights_h)) + row('인원', b.guests + '명') + row('부서', esc(b.dept)) + row('메일', esc(b.email)) + row('일수', b.is_guest ? '' : b.charge ? '차감함' : '차감 안 함') +
       row('메모', b.memo && '<span class="v-txt">' + esc(b.memo) + '</span>') + row('관리자 메모', b.admin_memo && '<span class="v-txt">' + esc(b.admin_memo) + '</span>') + row('예약한 때', when(b.created_at) + (b.by_admin ? ' · ' + esc(b.created_by) + ' 대신 예약' : '')) + (on ? '' : row('취소한 때', when(b.cancelled_at) + ' · ' + esc(b.cancelled_by)) + row('취소 사유', esc(b.cancel_reason))) + '</dl>' +
       '<section><h3>안내 메일</h3>' + (b.mails.length ? '<ul class="a-mails">' + b.mails.map(function (m) { return '<li' + (m.status === 'failed' ? ' class="bad"' : '') + '><b>' + KIND[m.kind] + '</b><span>' + MST[m.status] + ' · ' + when(m.at) + '</span></li>'; }).join('') + '</ul>' : '<p class="hint">보낸 메일이 없어요.</p>') +
       (on && b.email && b.check_out >= A.today ? '<button class="btn btn-o btn-sm" type="button" data-act="aAccess" data-id="' + b.id + '">출입 정보 메일 지금 보내기</button>' : '') + '</section>',
@@ -85,6 +86,7 @@
 
   /* ───── 예약 내역 ───── */
   async function list() {
+    if (S.tab !== 'list') return;   // 기다리는 사이 다른 메뉴로 옮긴 경우
     var y = A.today.slice(0, 4); S.f = S.f || { from: y + '-01-01', to: '', q: '', st: '' };
     put('<form class="a-filter" data-form="list"><div class="field"><label for="l-from">입실일부터</label><input class="in" type="date" id="l-from" value="' + S.f.from + '"></div><div class="field"><label for="l-to">입실일까지</label><input class="in" type="date" id="l-to" value="' + S.f.to + '"></div>' +
       '<div class="field"><label for="l-st">상태</label><select class="in" id="l-st">' + opt([['', '전체'], ['confirmed', '확정'], ['cancelled', '취소']], S.f.st) + '</select></div><div class="field w"><label for="l-q">이름·부서·메일</label><input class="in" type="search" id="l-q" value="' + esc(S.f.q) + '"></div><button class="btn btn-dark" type="submit">찾기</button></form>' +
@@ -96,22 +98,24 @@
     var L = S.list, ok = L.filter(function (b) { return b.status === 'confirmed'; }), box = $('#l-body'); if (!box) return;
     $('#l-sum').textContent = '확정 ' + ok.length + '건 ' + ok.reduce(function (n, b) { return n + b.nights; }, 0) + '박, 취소 ' + (L.length - ok.length) + '건' + (L.length >= 2000 ? ' (2000건까지만 표시)' : '');
     box.innerHTML = L.length ? '<table class="a-tbl"><thead><tr><th>입실일</th><th>기간</th><th>예약한 사람</th><th>인원</th><th>상태</th></tr></thead><tbody>' + L.map(function (b) {
-      return '<tr><td><button type="button" class="a-link" data-act="aOpen" data-id="' + b.id + '">' + V.ymdw(b.check_in) + '</button></td><td>' + b.nights + '박' + (A.villas.length > 1 ? ' · ' + esc(b.villa) : '') + '</td><td><b>' + esc(b.name) + '</b> <span class="n">' + (b.is_guest ? '외부 손님' : esc(b.dept)) + '</span></td><td>' + b.guests + '명</td><td>' + (b.status === 'cancelled' ? '<span class="a-off">취소</span>' : b.check_out <= A.today ? '이용 완료' : b.check_in <= A.today ? '이용 중' : '예약 확정') + '</td></tr>'; }).join('') + '</tbody></table>' : '<p class="v-none">조건에 맞는 예약이 없어요.</p>';
+      return '<tr><td><button type="button" class="a-link" data-act="aOpen" data-id="' + b.id + '">' + V.ymdw(b.check_in) + '</button></td><td>' + V.split(b.nights, b.nights_h) + (A.villas.length > 1 ? ' · ' + esc(b.villa) : '') + '</td><td><b>' + esc(b.name) + '</b> <span class="n">' + (b.is_guest ? '외부 손님' : esc(b.dept)) + '</span></td><td>' + b.guests + '명</td><td>' + (b.status === 'cancelled' ? '<span class="a-off">취소</span>' : b.check_out <= A.today ? '이용 완료' : b.check_in <= A.today ? '이용 중' : '예약 확정') + '</td></tr>'; }).join('') + '</tbody></table>' : '<p class="v-none">조건에 맞는 예약이 없어요.</p>';
   }
   function csv() {
-    var rows = [['별장', '입실일', '퇴실일', '박수', '이름', '부서', '메일', '인원', '상태', '일수 차감', '메모', '관리자 메모', '예약한 때', '취소한 때', '취소 사유']];
-    (S.list || []).forEach(function (b) { rows.push([b.villa, b.check_in, b.check_out, b.nights, b.name, b.is_guest ? '외부 손님' : b.dept, b.email, b.guests, b.status === 'confirmed' ? '확정' : '취소', b.charge ? '예' : '아니오', b.memo, b.admin_memo, when(b.created_at), when(b.cancelled_at), b.cancel_reason]); });
+    var rows = [['별장', '입실일', '퇴실일', '박수', '휴일 박수', '이름', '부서', '메일', '인원', '상태', '일수 차감', '메모', '관리자 메모', '예약한 때', '취소한 때', '취소 사유']];
+    (S.list || []).forEach(function (b) { rows.push([b.villa, b.check_in, b.check_out, b.nights, b.nights_h, b.name, b.is_guest ? '외부 손님' : b.dept, b.email, b.guests, b.status === 'confirmed' ? '확정' : '취소', b.charge ? '예' : '아니오', b.memo, b.admin_memo, when(b.created_at), when(b.cancelled_at), b.cancel_reason]); });
     var t = '\ufeff' + rows.map(function (r) { return r.map(function (v) { v = String(v == null ? '' : v); if (/^[=+\-@\t]/.test(v)) v = "'" + v; return /[",\n\r]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; }).join(','); }).join('\r\n');
     var a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([t], { type: 'text/csv;charset=utf-8' })); a.download = '별장 예약 내역 ' + A.today + '.csv'; document.body.appendChild(a); a.click(); setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 500);
   }
 
   /* ───── 직원별 일수 ───── */
   async function people() {
+    if (S.tab !== 'people') return;   // 기다리는 사이 다른 메뉴로 옮긴 경우
     S.year = S.year || +A.today.slice(0, 4); S.sel = {};
     try { S.people = await rpc('villa_admin_people', { p_year: S.year }); } catch (e) { put('<p class="err">' + esc(e.message) + '</p>'); return; }
+    if (S.tab !== 'people') return;
     var y0 = +A.today.slice(0, 4), ys = [y0 - 1, y0, y0 + 1].map(function (y) { return [y, y + '년']; });
-    put('<div class="a-base"><div class="field"><label for="p-year">연도</label><select class="in" id="p-year">' + opt(ys, S.year) + '</select></div><form class="field" data-form="base"><label for="p-base">모든 직원의 기본 일수</label><div class="row-in"><input class="in" id="p-base" type="number" min="0" max="366" value="' + S.people.base + '"><span>박</span><button class="btn btn-dark" type="submit">저장</button></div></form>' +
-      '<p class="hint">' + S.year + '년부터 적용돼요. 다음 해에 따로 정하지 않으면 같은 값이 이어져요. 직원별로 더하거나 뺀 일수는 그 해에만 적용돼요.</p></div>' +
+    put('<div class="a-base"><div class="field"><label for="p-year">연도</label><select class="in" id="p-year">' + opt(ys, S.year) + '</select></div><form class="field" data-form="base"><label for="p-base">모든 직원의 기본 일수</label><div class="row-in"><span>평일</span><input class="in" id="p-base" type="number" min="0" max="366" value="' + S.people.base + '"><label for="p-base-h">휴일</label><input class="in" id="p-base-h" type="number" min="0" max="366" value="' + S.people.base_h + '"><span>박</span><button class="btn btn-dark" type="submit">저장</button></div></form>' +
+      '<p class="hint">금·토요일 밤과 공휴일 전날 밤은 휴일, 나머지는 평일 일수에서 차감해요. ' + S.year + '년부터 적용돼요. 다음 해에 따로 정하지 않으면 같은 값이 이어져요. 직원별로 더하거나 뺀 일수는 그 해에만 적용돼요.</p></div>' +
       '<div class="a-bar"><label class="sr" for="p-q">직원 찾기</label><input class="in a-q" id="p-q" type="search" placeholder="이름·부서로 찾기" value="' + esc(S.pq) + '"><span class="grow"></span><form class="a-bulk" id="p-bulk" data-form="bulk" hidden></form></div><div id="p-body"></div>');
     $('#p-year').onchange = function () { S.year = +this.value; people(); };
     $('#p-q').oninput = function () { S.pq = this.value; plist(); };
@@ -121,18 +125,23 @@
   function sgn(n) { return n > 0 ? '+' + n : String(n).replace('-', '−'); }
   function plist() {
     var L = shown(), n = Object.keys(S.sel).length, all = L.length && L.every(function (p) { return S.sel[p.email]; });
-    $('#p-body').innerHTML = L.length ? '<table class="a-tbl a-ppl"><thead><tr><th class="ck"><input type="checkbox" aria-label="보이는 직원 모두 고르기" data-act="pAll"' + (all ? ' checked' : '') + '></th><th>직원</th><th>추가·차감</th><th>가능</th><th>사용</th><th>남음</th><th>메모</th></tr></thead><tbody>' + L.map(function (p) {
-      return '<tr data-e="' + esc(p.email) + '"><td class="ck"><input type="checkbox" aria-label="' + esc(p.name) + ' 고르기" data-act="pSel"' + (S.sel[p.email] ? ' checked' : '') + '></td><td><b>' + esc(p.name) + '</b> <span class="n">' + esc(p.dept) + '</span></td><td><div class="stp"><button type="button" data-act="pStep" data-v="-1" aria-label="' + esc(p.name) + ' 1박 빼기">−</button><output>' + sgn(p.delta) + '</output><button type="button" data-act="pStep" data-v="1" aria-label="' + esc(p.name) + ' 1박 더하기">+</button></div></td>' +
-        '<td data-l="가능">' + p.total + '박</td><td data-l="사용">' + p.used + '박</td><td data-l="남음"><b' + (p.used > p.total ? ' class="a-off"' : '') + '>' + (p.used > p.total ? (p.used - p.total) + '박 초과' : (p.total - p.used) + '박') + '</b></td><td><input class="in a-note" aria-label="' + esc(p.name) + ' 메모" maxlength="200" placeholder="사유" value="' + esc(p.note) + '"></td></tr>'; }).join('') + '</tbody></table>' : '<p class="v-none">찾는 직원이 없어요.</p>';
-    $$('.a-note').forEach(function (i) { i.onchange = function () { var p = who(i); p.note = i.value; quota([p.email], p.delta, p.note); }; });
+    var cell = function (p, h) {
+      var q = h ? p.hd : p.wd, d = h ? p.delta_h : p.delta, l = h ? '휴일' : '평일', over = q.used > q.total;
+      return '<td data-l="' + l + '"><div class="p-q"><div class="stp"><button type="button" data-act="pStep" data-h="' + (h ? 1 : '') + '" data-v="-1" aria-label="' + esc(p.name) + ' ' + l + ' 1박 빼기">−</button><output>' + sgn(d) + '</output><button type="button" data-act="pStep" data-h="' + (h ? 1 : '') + '" data-v="1" aria-label="' + esc(p.name) + ' ' + l + ' 1박 더하기">+</button></div>' +
+        '<span><b' + (over ? ' class="a-off"' : '') + '>' + (over ? (q.used - q.total) + '박 초과' : (q.total - q.used) + '박 남음') + '</b><small>' + q.total + '박 중 ' + q.used + '박 씀</small></span></div></td>'; };
+    $('#p-body').innerHTML = L.length ? '<table class="a-tbl a-ppl"><thead><tr><th class="ck"><input type="checkbox" aria-label="보이는 직원 모두 고르기" data-act="pAll"' + (all ? ' checked' : '') + '></th><th>직원</th><th>평일 추가·차감</th><th>휴일 추가·차감</th><th>메모</th></tr></thead><tbody>' + L.map(function (p) {
+      return '<tr data-e="' + esc(p.email) + '"><td class="ck"><input type="checkbox" aria-label="' + esc(p.name) + ' 고르기" data-act="pSel"' + (S.sel[p.email] ? ' checked' : '') + '></td><td><b>' + esc(p.name) + '</b> <span class="n">' + esc(p.dept) + '</span></td>' + cell(p, false) + cell(p, true) +
+        '<td><input class="in a-note" aria-label="' + esc(p.name) + ' 메모" maxlength="200" placeholder="사유" value="' + esc(p.note) + '"></td></tr>'; }).join('') + '</tbody></table>' : '<p class="v-none">찾는 직원이 없어요.</p>';
+    $$('.a-note').forEach(function (i) { i.onchange = function () { var p = who(i); p.note = i.value; quota(p); }; });
     var b = $('#p-bulk'); b.hidden = !n;
-    if (n) b.innerHTML = '<b>' + n + '명</b><label for="p-delta">추가·차감</label><input class="in" id="p-delta" type="number" min="-366" max="366" value="0"><span>박</span><button class="btn btn-dark btn-sm" type="submit">한꺼번에 적용</button>';
+    if (n) b.innerHTML = '<b>' + n + '명</b><label for="p-delta">평일</label><input class="in" id="p-delta" type="number" min="-366" max="366" placeholder="그대로"><label for="p-delta-h">휴일</label><input class="in" id="p-delta-h" type="number" min="-366" max="366" placeholder="그대로"><span>박 추가·차감</span><button class="btn btn-dark btn-sm" type="submit">한꺼번에 적용</button>';
   }
   function who(el) { var e = el.closest('[data-e]').dataset.e; return S.people.people.filter(function (p) { return p.email === e; })[0]; }
-  async function quota(emails, delta, note) { try { await rpc('villa_admin_quota', { p_emails: emails, p_year: S.year, p_delta: delta, p_note: note }); return true; } catch (e) { toast(e.message, true); people(); return false; } }
+  async function quota(p) { try { await rpc('villa_admin_quota', { p_emails: [p.email], p_year: S.year, p_delta: p.delta, p_delta_h: p.delta_h, p_note: p.note }); return true; } catch (e) { toast(e.message, true); people(); return false; } }
 
   /* ───── 별장 소개 ───── */
   async function villa(isNew) {
+    if (S.tab !== 'villa') return;   // 기다리는 사이 다른 메뉴로 옮긴 경우
     var v = isNew === true ? null : vl(), g = function (k) { return esc(v ? v[k] : ''); };
     var area = function (k, label, hint, rows, ph) { return '<div class="field"><label for="v-' + k + '">' + label + '</label>' + (hint ? '<p class="hint a-h">' + hint + '</p>' : '') + '<textarea class="in" id="v-' + k + '" rows="' + rows + '" placeholder="' + esc(ph || '') + '">' + g(k) + '</textarea></div>'; };
     put('<div class="a-bar">' + (A.villas.length > 1 && v ? '<label class="sr" for="v-sel">별장</label>' + villaSel('v-sel', v.id) : '') + '<span class="grow"></span>' + (v ? '<button class="btn btn-t" type="button" data-act="vNew">별장 추가</button>' : '') + '</div>' +
@@ -154,18 +163,12 @@
     $('#ph-file').onchange = function () { upload(Array.prototype.slice.call(this.files)); };
     $$('.a-ph input').forEach(function (i) { i.oninput = function (e) { e.stopPropagation(); }; i.onchange = function () { var id = i.closest('li').dataset.id; P.filter(function (p) { return p.id === id; })[0].caption = i.value; rpc('villa_admin_photo_caption', { p_id: id, p_caption: i.value }).then(function () { toast('사진 설명을 저장했어요.'); }, function (e) { toast(e.message, true); }); }; });
   }
-  function shrink(bmp, max, q) {
-    var k = Math.min(1, max / Math.max(bmp.width, bmp.height)), c = document.createElement('canvas'); c.width = Math.max(1, Math.round(bmp.width * k)); c.height = Math.max(1, Math.round(bmp.height * k));
-    var x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.imageSmoothingQuality = 'high'; x.drawImage(bmp, 0, 0, c.width, c.height); return c.toDataURL('image/jpeg', q);
-  }
   async function upload(files) {
     var v = vl(), bad = [], n = 0;
     for (var i = 0; i < files.length; i++) {
       photos('올리는 중 ' + (i + 1) + '/' + files.length);
       try {
-        var bmp; try { bmp = await createImageBitmap(files[i], { imageOrientation: 'from-image' }); } catch (e) { throw new Error('열 수 없는 사진이에요. JPG나 PNG로 바꿔 주세요'); }
-        var full = '', q = .84; do { full = shrink(bmp, 1600, q); q -= .12; } while (full.length > 1400000 && q > .3);
-        var th = shrink(bmp, 560, .78), id = await rpc('villa_admin_photo_add', { p_villa: v.id, p_image: full, p_thumb: th });
+        var ph = await V.toPhoto(files[i], 1600, 1400000, 560), th = ph.thumb, id = await rpc('villa_admin_photo_add', { p_villa: v.id, p_image: ph.image, p_thumb: th });
         v.photos.push({ id: id, thumb: th, caption: '' }); n++;
       } catch (e) { bad.push(files[i].name + ': ' + e.message); if (/30장/.test(e.message)) break; }
     }
@@ -174,6 +177,7 @@
 
   /* ───── 안내 메일 ───── */
   function mail() {
+    if (S.tab !== 'mail') return;   // 기다리는 사이 다른 메뉴로 옮긴 경우
     var t = A.templates.filter(function (x) { return x.kind === S.tpl; })[0];
     var WHEN = { confirm: '예약하면 바로 보내요.', remind: '입실 ' + A.settings.remind_days + '일 전 오전 9시에 보내요. 날짜는 설정에서 바꿀 수 있어요.', access: '예약 상세에서 \'출입 정보 메일 지금 보내기\'를 누를 때 보내요.', cancel: '본인이나 관리자가 취소하면 보내요.' };
     put(failNote().replace('<a class="btn btn-o btn-sm" href="#admin/mail">메일 확인</a>', '<button class="btn btn-o btn-sm" type="button" data-act="mRetry">다시 보내기</button>') +
@@ -187,25 +191,32 @@
 
   /* ───── 설정 ───── */
   function set() {
+    if (S.tab !== 'set') return;   // 기다리는 사이 다른 메뉴로 옮긴 경우
     var s = A.settings, num = function (id, v, min, max, unit) { return '<div class="row-in a-num"><input class="in" type="number" id="' + id + '" min="' + min + '" max="' + max + '" value="' + v + '"><span>' + unit + '</span></div>'; };
     put('<form class="a-form" data-form="set" data-dirty><div class="field"><label for="s-open">예약 열기</label><p class="hint a-h">매월 1일에 다음 몇 달까지 열지 정해요. 3이면 12월에는 3월 말까지, 1월 1일이 되면 4월 말까지 열려요.</p>' + num('s-open', s.open_months, 1, 24, '개월') + '</div>' +
       '<div class="field"><label for="s-cancel">직원이 직접 취소할 수 있는 기한</label>' + num('s-cancel', s.cancel_days, 0, 60, '일 전까지') + '</div><div class="field"><label for="s-notice">기한이 지났을 때 안내</label><textarea class="in" id="s-notice" rows="2" maxlength="300">' + esc(s.cancel_notice) + '</textarea></div>' +
       '<div class="field"><label for="s-contact">문의할 곳 <span class="n">(선택)</span></label><p class="hint a-h">예약 화면과 취소 안내 아래에 함께 보여요.</p><input class="in" id="s-contact" maxlength="200" placeholder="예: 경영지원팀 내선 000" value="' + esc(s.contact) + '"></div>' +
       '<div class="field"><label for="s-access">출입 정보를 보여 주는 때</label><select class="in" id="s-access">' + opt([[999, '예약 확정 즉시'], [14, '입실 14일 전부터'], [7, '입실 7일 전부터'], [3, '입실 3일 전부터'], [2, '입실 2일 전부터'], [1, '입실 1일 전부터'], [0, '입실 당일부터']], s.access_days) + '</select></div>' +
-      '<div class="field"><label for="s-remind">입실 전 안내 메일</label>' + num('s-remind', s.remind_days, 1, 14, '일 전 오전 9시') + '</div><label class="a-ck"><input type="checkbox" id="s-notify"' + (s.notify_admin ? ' checked' : '') + '> 직원이 예약하거나 취소하면 포털 관리자에게 메일로 알리기</label><div class="a-save"><button class="btn btn-p" type="submit">저장</button></div></form>');
+      '<div class="field"><label for="s-remind">입실 전 안내 메일</label>' + num('s-remind', s.remind_days, 1, 14, '일 전 오전 9시') + '</div><label class="a-ck"><input type="checkbox" id="s-notify"' + (s.notify_admin ? ' checked' : '') + '> 직원이 예약하거나 취소하면 포털 관리자에게 메일로 알리기</label><div class="a-save"><button class="btn btn-p" type="submit">저장</button></div></form>' +
+      '<section class="a-hol"><h2>공휴일</h2><p class="hint">달력에 표시하고, 공휴일 전날 밤을 휴일 일수로 계산해요. 임시공휴일이 정해지면 추가해 주세요. 이미 받은 예약의 차감은 바뀌지 않아요.</p><form class="a-filter" data-form="holiday"><div class="field"><label for="h-day">날짜</label><input class="in" type="date" id="h-day" required></div><div class="field w"><label for="h-name">이름</label><input class="in" id="h-name" maxlength="30" placeholder="예: 임시공휴일" required></div><button class="btn btn-dark" type="submit">추가</button></form><ul id="h-list"></ul></section>');
+    hlist();
+  }
+  function hlist() {
+    var H = V.home.holidays, y0 = A.today.slice(0, 4), L = Object.keys(H).filter(function (d) { return d >= A.today && +d.slice(0, 4) <= +y0 + 1; }).sort();
+    $('#h-list').innerHTML = L.length ? L.map(function (d) { return '<li><b>' + V.ymdw(d) + '</b><span>' + esc(H[d]) + '</span><button class="btn-t btn-sm" type="button" data-act="hDel" data-d="' + d + '" aria-label="' + mdw(d) + ' ' + esc(H[d]) + ' 삭제">삭제</button></li>'; }).join('') : '<li><span>앞으로 등록된 공휴일이 없어요.</span></li>';
   }
 
   /* ───── 저장·버튼 ───── */
   var FORM = {
     list: async function () { S.f = { from: $('#l-from').value, to: $('#l-to').value, q: $('#l-q').value, st: $('#l-st').value }; await search(); },
-    base: async function () { var n = $('#p-base').value; if (n === '') throw new Error('기본 일수를 넣어 주세요.'); await rpc('villa_admin_base', { p_year: S.year, p_nights: +n }); toast(S.year + '년 기본 일수를 ' + (+n) + '박으로 저장했어요.'); V.refresh(); await people(); },
+    base: async function () { var n = $('#p-base').value, h = $('#p-base-h').value; if (n === '' || h === '') throw new Error('평일과 휴일 기본 일수를 모두 넣어 주세요.'); await rpc('villa_admin_base', { p_year: S.year, p_nights: +n, p_nights_h: +h }); toast(S.year + '년 기본 일수를 평일 ' + (+n) + '박, 휴일 ' + (+h) + '박으로 저장했어요.'); V.refresh(); await people(); },
     bulk: async function () {
-      var n = +$('#p-delta').value, L = S.people.people.filter(function (p) { return S.sel[p.email]; });
-      // 메모는 사람마다 다르므로 그대로 둠
-      var groups = {}; L.forEach(function (p) { (groups[p.note] = groups[p.note] || []).push(p.email); });
-      for (var k in groups) await rpc('villa_admin_quota', { p_emails: groups[k], p_year: S.year, p_delta: n, p_note: k });
-      toast(L.length + '명의 추가·차감을 ' + sgn(n) + '박으로 바꿨어요.'); V.refresh(); await people();
+      var v = function (id) { var x = $(id).value; return x === '' ? null : +x; }, w = v('#p-delta'), h = v('#p-delta-h'), L = Object.keys(S.sel);
+      if (w === null && h === null) throw new Error('평일이나 휴일에 추가·차감할 일수를 넣어 주세요.');
+      await rpc('villa_admin_quota', { p_emails: L, p_year: S.year, p_delta: w, p_delta_h: h, p_note: null });
+      toast(L.length + '명의 추가·차감을 ' + [w === null ? '' : '평일 ' + sgn(w) + '박', h === null ? '' : '휴일 ' + sgn(h) + '박'].filter(Boolean).join(', ') + '으로 바꿨어요.'); V.refresh(); await people();
     },
+    holiday: async function (f) { var d = $('#h-day').value; await rpc('villa_admin_holiday', { p_day: d, p_name: $('#h-name').value }); toast(mdw(d) + '을 공휴일로 추가했어요.'); f.reset(); await V.refresh(); hlist(); },
     villa: async function (f) {
       var p = { active: $('#v-active').checked }; ['name', 'tagline', 'description', 'facilities', 'stay_info', 'address', 'directions', 'access_info'].forEach(function (k) { p[k] = $('#v-' + k).value; });
       S.villa = await rpc('villa_admin_villa', { p_id: f.dataset.id || null, p: p }); V.dirty = false; toast('별장 소개를 저장했어요.'); await V.refresh(); await load(); await villa();
@@ -251,11 +262,13 @@
     pAll: function (el) { shown().forEach(function (p) { if (el.checked) S.sel[p.email] = 1; else delete S.sel[p.email]; }); plist(); },
     pSel: function (el) { var p = who(el); if (el.checked) S.sel[p.email] = 1; else delete S.sel[p.email]; var e = p.email; plist(); var r = $$('[data-e]').filter(function (x) { return x.dataset.e === e; })[0]; if (r) $('input', r).focus(); },
     pStep: function (el) {
-      var p = who(el), v = +el.dataset.v; if (Math.abs(p.delta + v) > 366) return; p.delta += v; p.total = Math.max(0, S.people.base + p.delta);
-      var e = p.email, keep = $('#p-delta') && $('#p-delta').value; plist(); if (keep && $('#p-delta')) $('#p-delta').value = keep;
-      var r = $$('[data-e]').filter(function (x) { return x.dataset.e === e; })[0]; if (r) $('[data-v="' + v + '"]', r).focus();
-      clearTimeout(p.t); p.t = setTimeout(function () { quota([e], p.delta, p.note).then(function (ok) { if (ok) { toast(p.name + '님 ' + S.year + '년 ' + p.total + '박으로 저장했어요.'); V.refresh(); } }); }, 500);
+      var p = who(el), v = +el.dataset.v, h = !!el.dataset.h, k = h ? 'delta_h' : 'delta', q = h ? p.hd : p.wd; if (Math.abs(p[k] + v) > 366) return;
+      p[k] += v; q.total = Math.max(0, (h ? S.people.base_h : S.people.base) + p[k]);
+      var e = p.email, keep = ['#p-delta', '#p-delta-h'].map(function (x) { return $(x) && $(x).value; }); plist(); ['#p-delta', '#p-delta-h'].forEach(function (x, i) { if ($(x) && keep[i]) $(x).value = keep[i]; });
+      var r = $$('[data-e]').filter(function (x) { return x.dataset.e === e; })[0]; if (r) $('[data-h="' + el.dataset.h + '"][data-v="' + v + '"]', r).focus();
+      clearTimeout(p.t); p.t = setTimeout(function () { quota(p).then(function (ok) { if (ok) { toast(p.name + '님 ' + S.year + '년 평일 ' + p.wd.total + '박, 휴일 ' + p.hd.total + '박으로 저장했어요.'); V.refresh(); } }); }, 500);
     },
+    hDel: async function (el) { if (!confirm(mdw(el.dataset.d) + ' 공휴일을 지울까요?')) return; try { await rpc('villa_admin_holiday', { p_day: el.dataset.d, p_name: '' }); toast('공휴일을 지웠어요.'); await V.refresh(); hlist(); } catch (e) { toast(e.message, true); } },
     vNew: function () { if (V.dirty && !confirm('저장하지 않은 내용이 있어요. 그냥 나갈까요?')) return; V.dirty = false; villa(true); }, vBack: function () { V.dirty = false; villa(); },
     vDel: async function () { if (!confirm('이 별장과 사진을 지울까요?')) return; try { await rpc('villa_admin_villa_delete', { p_id: S.villa }); V.dirty = false; toast('별장을 지웠어요.'); await V.refresh(); await load(); villa(); } catch (e) { toast(e.message, true); } },
     phMove: async function (el) { var P = vl().photos, id = el.closest('li').dataset.id, i = P.findIndex(function (p) { return p.id === id; }), j = i + +el.dataset.v; P.splice(j, 0, P.splice(i, 1)[0]); photos(); try { await rpc('villa_admin_photo_sort', { p_ids: P.map(function (p) { return p.id; }) }); V.refresh(); } catch (e) { toast(e.message, true); } },

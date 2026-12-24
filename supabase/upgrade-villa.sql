@@ -101,6 +101,78 @@ create table if not exists public.villa_quota (
   primary key (email, year)
 );
 
+-- 평일/휴일로 나눔: nights·delta는 평일, nights_h·delta_h는 휴일(금·토요일 밤, 공휴일 전날 밤)
+-- 나누기 전에 정해 둔 기본 일수는 합이 그대로이게 처음 한 번만 나눕니다(5박 → 평일 3박, 휴일 2박).
+do $$ begin
+  if not exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'villa_year_default' and column_name = 'nights_h') then
+    alter table public.villa_year_default add column nights_h int not null default 0 check (nights_h between 0 and 366);
+    update public.villa_year_default set nights_h = nights / 2, nights = nights - nights / 2 where true;
+  end if;
+end $$;
+alter table public.villa_quota add column if not exists delta_h int not null default 0 check (delta_h between -366 and 366);
+
+-- 공휴일: 달력 표시와 휴일 일수 계산에 씀. 임시공휴일은 관리자 화면(설정)에서 추가
+create table if not exists public.villa_holidays (
+  day  date primary key,
+  name text not null check (length(btrim(name)) between 1 and 30)
+);
+insert into public.villa_holidays (day, name) select v.d::date, v.n from (values
+  ('2026-01-01', '신정'), ('2026-02-16', '설 연휴'), ('2026-02-17', '설날'), ('2026-02-18', '설 연휴'),
+  ('2026-03-01', '삼일절'), ('2026-03-02', '대체공휴일(삼일절)'), ('2026-05-01', '노동절'), ('2026-05-05', '어린이날'),
+  ('2026-05-24', '부처님오신날'), ('2026-05-25', '대체공휴일(부처님오신날)'), ('2026-06-03', '지방선거일'), ('2026-06-06', '현충일'),
+  ('2026-07-17', '제헌절'), ('2026-08-15', '광복절'), ('2026-08-17', '대체공휴일(광복절)'), ('2026-09-24', '추석 연휴'),
+  ('2026-09-25', '추석'), ('2026-09-26', '추석 연휴'), ('2026-10-03', '개천절'), ('2026-10-05', '대체공휴일(개천절)'),
+  ('2026-10-09', '한글날'), ('2026-12-25', '성탄절'), ('2027-01-01', '신정'), ('2027-02-06', '설 연휴'),
+  ('2027-02-07', '설날'), ('2027-02-08', '설 연휴'), ('2027-02-09', '대체공휴일(설날)'), ('2027-03-01', '삼일절'),
+  ('2027-05-01', '노동절'), ('2027-05-03', '대체공휴일(노동절)'), ('2027-05-05', '어린이날'), ('2027-05-13', '부처님오신날'),
+  ('2027-06-06', '현충일'), ('2027-07-17', '제헌절'), ('2027-07-19', '대체공휴일(제헌절)'), ('2027-08-15', '광복절'),
+  ('2027-08-16', '대체공휴일(광복절)'), ('2027-09-14', '추석 연휴'), ('2027-09-15', '추석'), ('2027-09-16', '추석 연휴'),
+  ('2027-10-03', '개천절'), ('2027-10-04', '대체공휴일(개천절)'), ('2027-10-09', '한글날'), ('2027-10-11', '대체공휴일(한글날)'),
+  ('2027-12-25', '성탄절'), ('2027-12-27', '대체공휴일(성탄절)'), ('2028-01-01', '신정'), ('2028-01-26', '설 연휴'),
+  ('2028-01-27', '설날'), ('2028-01-28', '설 연휴'), ('2028-03-01', '삼일절'), ('2028-04-12', '국회의원 선거일'),
+  ('2028-05-01', '노동절'), ('2028-05-02', '부처님오신날'), ('2028-05-05', '어린이날'), ('2028-06-06', '현충일'),
+  ('2028-07-17', '제헌절'), ('2028-08-15', '광복절'), ('2028-10-02', '추석 연휴'), ('2028-10-03', '추석·개천절'),
+  ('2028-10-04', '추석 연휴'), ('2028-10-05', '대체공휴일(추석)'), ('2028-10-09', '한글날'), ('2028-12-25', '성탄절'),
+  ('2029-01-01', '신정'), ('2029-02-12', '설 연휴'), ('2029-02-13', '설날'), ('2029-02-14', '설 연휴'),
+  ('2029-03-01', '삼일절'), ('2029-05-01', '노동절'), ('2029-05-05', '어린이날'), ('2029-05-07', '대체공휴일(어린이날)'),
+  ('2029-05-20', '부처님오신날'), ('2029-05-21', '대체공휴일(부처님오신날)'), ('2029-06-06', '현충일'), ('2029-07-17', '제헌절'),
+  ('2029-08-15', '광복절'), ('2029-09-21', '추석 연휴'), ('2029-09-22', '추석'), ('2029-09-23', '추석 연휴'),
+  ('2029-09-24', '대체공휴일(추석)'), ('2029-10-03', '개천절'), ('2029-10-09', '한글날'), ('2029-12-25', '성탄절')
+) v(d, n) where not exists (select 1 from public.villa_holidays);
+
+-- 휴일 밤: 다음 날이 쉬는 날(토·일·공휴일)인 밤. 금·토요일 밤과 공휴일 전날 밤
+create or replace function public.villa_is_h(p_night date) returns boolean
+language sql stable security definer set search_path = public as $$
+  select extract(dow from p_night) in (5, 6) or exists (select 1 from public.villa_holidays where day = p_night + 1) $$;
+
+-- 예약할 때의 구분을 밤마다 남겨 둠(나중에 임시공휴일이 생겨도 이미 한 예약의 차감은 바뀌지 않음)
+do $$ begin
+  if not exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'villa_nights' and column_name = 'is_h') then
+    alter table public.villa_nights add column is_h boolean not null default false;
+    update public.villa_nights set is_h = public.villa_is_h(night) where true;
+  end if;
+end $$;
+
+-- 후기: 다녀온 예약 하나에 하나. 사진은 선택
+create table if not exists public.villa_reviews (
+  id         uuid primary key default gen_random_uuid(),
+  booking_id uuid not null unique references public.villa_bookings(id) on delete cascade,
+  villa_id   uuid not null references public.villas(id) on delete cascade,
+  email      text not null,
+  body       text not null check (length(btrim(body)) between 1 and 2000),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+create index if not exists villa_reviews_villa on public.villa_reviews (villa_id, created_at desc);
+create table if not exists public.villa_review_photos (
+  id        uuid primary key default gen_random_uuid(),
+  review_id uuid not null references public.villa_reviews(id) on delete cascade,
+  image     text not null check (length(image) <= 900000 and image ~ '^data:image/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$'),
+  thumb     text not null check (length(thumb) <= 120000 and thumb ~ '^data:image/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$'),
+  sort      int not null default 0
+);
+create index if not exists villa_review_photos_review on public.villa_review_photos (review_id, sort);
+
 create table if not exists public.villa_settings (
   id               int primary key default 1 check (id = 1),
   open_months      int not null default 3 check (open_months between 1 and 24),     -- 매월 1일에 다음 몇 달까지 열지
@@ -184,7 +256,7 @@ create index if not exists villa_mail_booking on public.villa_mail (booking_id);
 
 -- ───── 권한 ─────
 do $$ declare t text; begin
-  foreach t in array array['villas','villa_photos','villa_bookings','villa_blocks','villa_nights','villa_year_default','villa_quota','villa_settings','villa_templates','villa_mail'] loop
+  foreach t in array array['villas','villa_photos','villa_bookings','villa_blocks','villa_nights','villa_year_default','villa_quota','villa_settings','villa_templates','villa_mail','villa_holidays','villa_reviews','villa_review_photos'] loop
     execute format('alter table public.%I enable row level security', t);
     execute format('revoke all on public.%I from anon, authenticated', t);
   end loop;
@@ -218,30 +290,45 @@ begin
   return public.current_email();
 end $$;
 
-create or replace function public.villa_base(p_year int) returns int
-language sql stable security definer set search_path = public as $$
-  select coalesce((select nights from public.villa_year_default where year <= p_year order by year desc limit 1), 0) $$;
+drop function if exists public.villa_base(int);
+drop function if exists public.villa_total(text, int);
+drop function if exists public.villa_used(text, int, uuid);
+drop function if exists public.villa_admin_base(int, int);
+drop function if exists public.villa_admin_quota(text[], int, int, text);
 
-create or replace function public.villa_total(p_email text, p_year int) returns int
+create or replace function public.villa_base(p_year int, p_h boolean) returns int
 language sql stable security definer set search_path = public as $$
-  select greatest(0, public.villa_base(p_year) + coalesce((select delta from public.villa_quota where email = p_email and year = p_year), 0)) $$;
+  select coalesce((select case when p_h then nights_h else nights end from public.villa_year_default where year <= p_year order by year desc limit 1), 0) $$;
+
+create or replace function public.villa_total(p_email text, p_year int, p_h boolean) returns int
+language sql stable security definer set search_path = public as $$
+  select greatest(0, public.villa_base(p_year, p_h) + coalesce((select case when p_h then delta_h else delta end from public.villa_quota where email = p_email and year = p_year), 0)) $$;
 
 -- 그 해에 쓴 밤 수(해를 넘기는 예약은 밤마다 그 해로 셈)
-create or replace function public.villa_used(p_email text, p_year int, p_except uuid default null) returns int
+create or replace function public.villa_used(p_email text, p_year int, p_h boolean, p_except uuid default null) returns int
 language sql stable security definer set search_path = public as $$
-  select coalesce(sum(greatest(0, least(b.check_out, make_date(p_year + 1, 1, 1)) - greatest(b.check_in, make_date(p_year, 1, 1)))), 0)::int
-    from public.villa_bookings b
-   where b.email = p_email and not b.is_guest and b.charge and b.status = 'confirmed' and b.id is distinct from p_except $$;
+  select count(*)::int from public.villa_nights n join public.villa_bookings b on b.id = n.booking_id
+   where b.email = p_email and not b.is_guest and b.charge and b.status = 'confirmed' and b.id is distinct from p_except
+     and n.is_h = p_h and n.night between make_date(p_year, 1, 1) and make_date(p_year, 12, 31) $$;
+
+create or replace function public.villa_quota_json(p_email text, p_year int) returns jsonb
+language sql stable security definer set search_path = public as $$
+  select jsonb_build_object('year', p_year, 'wd', jsonb_build_object('total', w, 'used', wu), 'hd', jsonb_build_object('total', h, 'used', hu), 'total', w + h, 'used', wu + hu)
+    from (select public.villa_total(p_email, p_year, false) w, public.villa_total(p_email, p_year, true) h, public.villa_used(p_email, p_year, false) wu, public.villa_used(p_email, p_year, true) hu) x $$;
+
+create or replace function public.villa_h_count(p_in date, p_out date) returns int
+language sql stable security definer set search_path = public as $$
+  select count(*)::int from generate_series(p_in::timestamp, (p_out - 1)::timestamp, interval '1 day') d where public.villa_is_h(d::date) $$;
 
 create or replace function public.villa_check_quota(p_email text, p_in date, p_out date, p_except uuid) returns void
 language plpgsql stable security definer set search_path = public as $$
-declare y int; need int; remain int;
+declare x record; remain int;
 begin
-  for y in extract(year from p_in)::int .. extract(year from p_out - 1)::int loop
-    need := least(p_out, make_date(y + 1, 1, 1)) - greatest(p_in, make_date(y, 1, 1));
-    remain := public.villa_total(p_email, y) - public.villa_used(p_email, y, p_except);
-    if need > remain then
-      perform public.villa_err(y || '년에 남은 일수가 ' || greatest(0, remain) || '박이라 ' || need || '박을 예약할 수 없어요.');
+  for x in select extract(year from d)::int as y, public.villa_is_h(d::date) as h, count(*)::int as need
+             from generate_series(p_in::timestamp, (p_out - 1)::timestamp, interval '1 day') d group by 1, 2 order by 1, 2 loop
+    remain := public.villa_total(p_email, x.y, x.h) - public.villa_used(p_email, x.y, x.h, p_except);
+    if x.need > remain then
+      perform public.villa_err(x.y || '년에 남은 일수가 ' || case when x.h then '휴일 ' else '평일 ' end || greatest(0, remain) || '박이라 ' || case when x.h then '휴일 ' else '평일 ' end || x.need || '박을 예약할 수 없어요.');
     end if;
   end loop;
 end $$;
@@ -249,8 +336,8 @@ end $$;
 create or replace function public.villa_take(p_villa uuid, p_in date, p_out date, p_booking uuid, p_block uuid) returns void
 language plpgsql security definer set search_path = public as $$
 begin
-  insert into public.villa_nights (villa_id, night, booking_id, block_id)
-    select p_villa, d::date, p_booking, p_block from generate_series(p_in::timestamp, (p_out - 1)::timestamp, interval '1 day') d;
+  insert into public.villa_nights (villa_id, night, booking_id, block_id, is_h)
+    select p_villa, d::date, p_booking, p_block, public.villa_is_h(d::date) from generate_series(p_in::timestamp, (p_out - 1)::timestamp, interval '1 day') d;
 exception when unique_violation then
   perform public.villa_err('고른 날짜에 이미 예약됐거나 막아 둔 날이 있어요. 날짜를 다시 골라 주세요.');
 end $$;
@@ -273,6 +360,14 @@ language sql stable security definer set search_path = public as $$
   select b.status = 'confirmed' and public.villa_today() <= b.check_out
      and (s.access_days >= 999 or b.check_in - public.villa_today() <= s.access_days) from public.villa_settings s where s.id = 1 $$;
 
+-- 예약의 휴일 밤 수: 확정은 예약할 때 남긴 구분, 취소는 지금 기준
+create or replace function public.villa_h_of(b public.villa_bookings) returns int
+language sql stable security definer set search_path = public as $$
+  select case when b.status = 'confirmed' then (select count(*)::int from public.villa_nights where booking_id = b.id and is_h) else public.villa_h_count(b.check_in, b.check_out) end $$;
+create or replace function public.villa_review_thumbs(p_review uuid) returns json
+language sql stable security definer set search_path = public as $$
+  select coalesce(json_agg(json_build_object('id', id, 'thumb', thumb) order by sort), '[]'::json) from public.villa_review_photos where review_id = p_review $$;
+
 -- ───── 직원 ─────
 create or replace function public.villa_home() returns json
 language plpgsql stable security definer set search_path = public as $$
@@ -283,8 +378,9 @@ begin
     'today', public.villa_today(), 'open_until', public.villa_open_until(),
     'next_open', (date_trunc('month', public.villa_today()::timestamp) + interval '1 month')::date,
     'settings', (select json_build_object('cancel_days', cancel_days, 'cancel_notice', cancel_notice, 'contact', contact, 'access_days', access_days, 'open_months', open_months) from public.villa_settings where id = 1),
-    'quota', (select json_agg(json_build_object('year', g, 'total', public.villa_total(m.email, g), 'used', public.villa_used(m.email, g)) order by g)
+    'quota', (select json_agg(public.villa_quota_json(m.email, g) order by g)
               from generate_series(y, greatest(y, extract(year from public.villa_open_until())::int)) g),
+    'holidays', (select coalesce(json_object_agg(to_char(day, 'YYYY-MM-DD'), name order by day), '{}'::json) from public.villa_holidays),
     'villas', (select coalesce(json_agg(json_build_object('id', v.id, 'name', v.name, 'tagline', v.tagline, 'description', v.description, 'facilities', v.facilities,
                   'stay_info', v.stay_info, 'address', v.address, 'directions', v.directions,
                   'photos', (select coalesce(json_agg(json_build_object('id', p.id, 'thumb', p.thumb, 'caption', p.caption) order by p.sort, p.created_at), '[]'::json) from public.villa_photos p where p.villa_id = v.id)
@@ -295,7 +391,7 @@ create or replace function public.villa_photo(p_id uuid) returns text
 language plpgsql stable security definer set search_path = public as $$
 begin
   perform public.villa_need_member();
-  return (select image from public.villa_photos where id = p_id);
+  return coalesce((select image from public.villa_photos where id = p_id), (select image from public.villa_review_photos where id = p_id));
 end $$;
 
 -- 달력: 차 있는 밤만. 누가 예약했는지는 알려 주지 않음
@@ -332,7 +428,9 @@ create or replace function public.villa_my() returns json
 language plpgsql stable security definer set search_path = public as $$
 declare m public.members := public.villa_need_member();
 begin
-  return (select coalesce(json_agg(json_build_object('id', b.id, 'villa', v.name, 'address', v.address, 'check_in', b.check_in, 'check_out', b.check_out, 'nights', b.check_out - b.check_in,
+  return (select coalesce(json_agg(json_build_object('id', b.id, 'villa', v.name, 'address', v.address, 'check_in', b.check_in, 'check_out', b.check_out, 'nights', b.check_out - b.check_in, 'nights_h', public.villa_h_of(b),
+      'can_review', b.status = 'confirmed' and b.check_out <= public.villa_today(),
+      'review', (select json_build_object('id', r.id, 'body', r.body, 'photos', public.villa_review_thumbs(r.id)) from public.villa_reviews r where r.booking_id = b.id),
       'guests', b.guests, 'memo', b.memo, 'status', b.status, 'charge', b.charge, 'by_admin', b.created_by <> m.email, 'cancel_reason', b.cancel_reason, 'cancelled_by_me', b.cancelled_by = m.email,
       'can_cancel', b.status = 'confirmed' and b.check_in > public.villa_today() and b.check_in - public.villa_today() >= s.cancel_days,
       'access_from', case when s.access_days < 999 then b.check_in - s.access_days end,
@@ -357,11 +455,53 @@ begin
   perform public.villa_queue(b.id, 'admin_cancel', null);
 end $$;
 
+-- 후기: 10개씩. 모든 직원이 봄
+create or replace function public.villa_reviews_of(p_villa uuid, p_skip int) returns json
+language plpgsql stable security definer set search_path = public as $$
+declare m public.members := public.villa_need_member();
+begin
+  return json_build_object('total', (select count(*) from public.villa_reviews where villa_id = p_villa),
+    'rows', (select coalesce(json_agg(json_build_object('id', r.id, 'body', r.body, 'name', b.name, 'dept', b.dept, 'check_in', b.check_in, 'nights', b.check_out - b.check_in, 'mine', r.email = m.email,
+        'booking_id', case when r.email = m.email then r.booking_id end, 'photos', public.villa_review_thumbs(r.id)) order by r.created_at desc, r.id), '[]'::json)
+      from (select * from public.villa_reviews where villa_id = p_villa order by created_at desc, id offset greatest(0, coalesce(p_skip, 0)) limit 10) r join public.villa_bookings b on b.id = r.booking_id));
+end $$;
+
+-- 쓰기·고치기. p_keep: 남겨 둘 기존 사진, p_new: 새 사진 [{image, thumb}]
+create or replace function public.villa_review_save(p_booking uuid, p_body text, p_keep uuid[], p_new jsonb) returns uuid
+language plpgsql security definer set search_path = public as $$
+declare m public.members := public.villa_need_member(); b public.villa_bookings; rid uuid; n int; x jsonb;
+begin
+  select * into b from public.villa_bookings where id = p_booking and email = m.email and not is_guest for update;
+  if b.id is null then perform public.villa_err('예약을 찾지 못했어요.'); end if;
+  if b.status <> 'confirmed' or b.check_out > public.villa_today() then perform public.villa_err('별장을 다녀온 뒤 퇴실일부터 후기를 쓸 수 있어요.'); end if;
+  if btrim(coalesce(p_body, '')) = '' then perform public.villa_err('후기 내용을 적어 주세요.'); end if;
+  if length(p_body) > 2000 then perform public.villa_err('후기는 2000자까지 쓸 수 있어요.'); end if;
+  insert into public.villa_reviews (booking_id, villa_id, email, body) values (b.id, b.villa_id, m.email, btrim(p_body))
+    on conflict (booking_id) do update set body = excluded.body, villa_id = excluded.villa_id, updated_at = now() returning id into rid;
+  delete from public.villa_review_photos where review_id = rid and not (id = any (coalesce(p_keep, '{}'::uuid[])));
+  select count(*) into n from public.villa_review_photos where review_id = rid;
+  if n + jsonb_array_length(coalesce(p_new, '[]'::jsonb)) > 5 then perform public.villa_err('사진은 5장까지 올릴 수 있어요.'); end if;
+  for x in select * from jsonb_array_elements(coalesce(p_new, '[]'::jsonb)) loop
+    insert into public.villa_review_photos (review_id, image, thumb, sort) values (rid, x->>'image', x->>'thumb', (select coalesce(max(sort), 0) + 1 from public.villa_review_photos where review_id = rid));
+  end loop;
+  return rid;
+exception when check_violation or not_null_violation then perform public.villa_err('사진을 저장하지 못했어요. 다른 사진으로 해 보세요.'); return null;
+end $$;
+
+-- 지우기: 쓴 사람이나 관리자
+create or replace function public.villa_review_delete(p_id uuid) returns void
+language plpgsql security definer set search_path = public as $$
+declare m public.members := public.villa_need_member();
+begin
+  delete from public.villa_reviews where id = p_id and (email = m.email or public.is_admin());
+  if not found then perform public.villa_err('후기를 찾지 못했어요.'); end if;
+end $$;
+
 -- ───── 관리자 ─────
 create or replace function public.villa_booking_json(b public.villa_bookings) returns json
 language sql stable security definer set search_path = public as $$
   select json_build_object('id', b.id, 'villa_id', b.villa_id, 'villa', (select name from public.villas where id = b.villa_id), 'email', b.email, 'is_guest', b.is_guest, 'name', b.name, 'dept', b.dept,
-    'check_in', b.check_in, 'check_out', b.check_out, 'nights', b.check_out - b.check_in, 'guests', b.guests, 'memo', b.memo, 'admin_memo', b.admin_memo, 'charge', b.charge, 'status', b.status,
+    'check_in', b.check_in, 'check_out', b.check_out, 'nights', b.check_out - b.check_in, 'nights_h', public.villa_h_of(b), 'guests', b.guests, 'memo', b.memo, 'admin_memo', b.admin_memo, 'charge', b.charge, 'status', b.status,
     'created_at', b.created_at, 'created_by', coalesce((select name from public.members where email = b.created_by), b.created_by), 'by_admin', b.is_guest or b.created_by is distinct from b.email,
     'cancelled_at', b.cancelled_at, 'cancelled_by', coalesce((select name from public.members where email = b.cancelled_by), b.cancelled_by), 'cancel_reason', b.cancel_reason,
     'mails', (select coalesce(json_agg(json_build_object('kind', q.kind, 'status', q.status, 'at', q.updated_at, 'error', q.error) order by q.id), '[]'::json) from public.villa_mail q where q.booking_id = b.id and q.kind not like 'admin%')) $$;
@@ -499,28 +639,38 @@ create or replace function public.villa_admin_people(p_year int) returns json
 language plpgsql stable security definer set search_path = public as $$
 begin
   perform public.villa_need_admin();
-  return json_build_object('year', p_year, 'base', public.villa_base(p_year),
-    'people', (select coalesce(json_agg(json_build_object('email', m.email, 'name', m.name, 'dept', m.dept, 'delta', coalesce(q.delta, 0), 'note', coalesce(q.note, ''),
-        'total', public.villa_total(m.email, p_year), 'used', public.villa_used(m.email, p_year)) order by m.dept, m.name), '[]'::json)
+  return json_build_object('year', p_year, 'base', public.villa_base(p_year, false), 'base_h', public.villa_base(p_year, true),
+    'people', (select coalesce(json_agg(jsonb_build_object('email', m.email, 'name', m.name, 'dept', m.dept, 'delta', coalesce(q.delta, 0), 'delta_h', coalesce(q.delta_h, 0), 'note', coalesce(q.note, ''))
+        || public.villa_quota_json(m.email, p_year) order by m.dept, m.name), '[]'::json)
       from public.members m left join public.villa_quota q on q.email = m.email and q.year = p_year where m.active));
 end $$;
-create or replace function public.villa_admin_base(p_year int, p_nights int) returns void
+create or replace function public.villa_admin_base(p_year int, p_nights int, p_nights_h int) returns void
 language plpgsql security definer set search_path = public as $$
 begin
   perform public.villa_need_admin();
-  if p_year is null or p_year not between 2020 and 2100 or p_nights is null or p_nights not between 0 and 366 then perform public.villa_err('기본 일수는 0~366으로 넣어 주세요.'); end if;
-  insert into public.villa_year_default (year, nights) values (p_year, p_nights) on conflict (year) do update set nights = excluded.nights;
+  if p_year is null or p_year not between 2020 and 2100 or p_nights is null or p_nights not between 0 and 366 or p_nights_h is null or p_nights_h not between 0 and 366 then perform public.villa_err('기본 일수는 0~366으로 넣어 주세요.'); end if;
+  insert into public.villa_year_default (year, nights, nights_h) values (p_year, p_nights, p_nights_h) on conflict (year) do update set nights = excluded.nights, nights_h = excluded.nights_h;
 end $$;
--- 여러 명에게 한꺼번에: p_delta는 기본 일수에서 더하거나 뺄 값
-create or replace function public.villa_admin_quota(p_emails text[], p_year int, p_delta int, p_note text) returns int
+-- 여러 명에게 한꺼번에: 기본 일수에서 더하거나 뺄 값. 비운(null) 값은 그대로 둠
+create or replace function public.villa_admin_quota(p_emails text[], p_year int, p_delta int, p_delta_h int, p_note text) returns int
 language plpgsql security definer set search_path = public as $$
 declare who text := public.villa_need_admin(); n int;
 begin
-  if p_year is null or p_year not between 2020 and 2100 or p_delta is null or p_delta not between -366 and 366 or length(coalesce(p_note, '')) > 200 then perform public.villa_err('일수를 다시 확인해 주세요.'); end if;
-  insert into public.villa_quota (email, year, delta, note, updated_by)
-    select m.email, p_year, p_delta, btrim(coalesce(p_note, '')), who from public.members m where m.email = any (p_emails)
-    on conflict (email, year) do update set delta = excluded.delta, note = excluded.note, updated_by = excluded.updated_by, updated_at = now();
+  if p_year is null or p_year not between 2020 and 2100 or coalesce(p_delta, 0) not between -366 and 366 or coalesce(p_delta_h, 0) not between -366 and 366 or length(coalesce(p_note, '')) > 200 then perform public.villa_err('일수를 다시 확인해 주세요.'); end if;
+  insert into public.villa_quota as q (email, year, delta, delta_h, note, updated_by)
+    select m.email, p_year, coalesce(p_delta, 0), coalesce(p_delta_h, 0), btrim(coalesce(p_note, '')), who from public.members m where m.email = any (p_emails)
+    on conflict (email, year) do update set delta = coalesce(p_delta, q.delta), delta_h = coalesce(p_delta_h, q.delta_h), note = coalesce(btrim(p_note), q.note), updated_by = excluded.updated_by, updated_at = now();
   get diagnostics n = row_count; return n;
+end $$;
+-- 공휴일 추가·이름 고치기, 이름을 비우면 삭제
+create or replace function public.villa_admin_holiday(p_day date, p_name text) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  perform public.villa_need_admin();
+  if p_day is null then perform public.villa_err('날짜를 골라 주세요.'); end if;
+  if length(coalesce(p_name, '')) > 30 then perform public.villa_err('이름은 30자까지 쓸 수 있어요.'); end if;
+  if btrim(coalesce(p_name, '')) = '' then delete from public.villa_holidays where day = p_day;
+  else insert into public.villa_holidays (day, name) values (p_day, btrim(p_name)) on conflict (day) do update set name = excluded.name; end if;
 end $$;
 
 create or replace function public.villa_admin_villa(p_id uuid, p jsonb) returns uuid
@@ -597,7 +747,7 @@ end $$;
 do $$ declare f record; begin
   for f in select p.oid::regprocedure as sig, p.proname from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname like 'villa\_%' loop
     execute format('revoke all on function %s from public, anon, authenticated', f.sig);
-    if f.proname in ('villa_home','villa_photo','villa_busy','villa_book','villa_my','villa_cancel') or f.proname like 'villa\_admin\_%' then
+    if f.proname in ('villa_home','villa_photo','villa_busy','villa_book','villa_my','villa_cancel','villa_reviews_of','villa_review_save','villa_review_delete') or f.proname like 'villa\_admin\_%' then
       execute format('grant execute on function %s to authenticated', f.sig);
     end if;
   end loop;
