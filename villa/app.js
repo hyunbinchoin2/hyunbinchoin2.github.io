@@ -30,6 +30,9 @@
   function md(s) { var d = D(s); return (d.getUTCMonth() + 1) + '월 ' + d.getUTCDate() + '일'; }
   function mdw(s) { return md(s) + '(' + WEEK[D(s).getUTCDay()] + ')'; }
   function ymdw(s) { return s.slice(0, 4) + '년 ' + mdw(s); }
+  // 공휴일 이름(holidays.js). short는 좁은 달력 칸용
+  function holi(d) { return (window.VILLA_HOLIDAYS || {})[d] || ''; }
+  function holiShort(d) { var n = holi(d); return /^대체/.test(n) ? '대체휴일' : /연휴$/.test(n) ? '연휴' : /선거일$/.test(n) ? '선거일' : n === '부처님오신날' ? '부처님' : n === '추석·개천절' ? '추석' : n; }
   function text(s) { return esc(s).replace(/https?:\/\/[^\s<]+/g, function (u) { return '<a href="' + u + '" target="_blank" rel="noopener">' + u + '</a>'; }); }
   function toast(msg, bad) {
     $$('.v-toast').forEach(function (x) { x.remove(); });
@@ -124,21 +127,21 @@
   }
   function freeRange(a, b) { for (var d = a; d < b; d = add(d, 1)) if (B.busy[d]) return false; return true; }
   function calendar() {
-    var H = V.home, m = B.month, first = m + '-01', last = monthEnd(m), lead = D(first).getUTCDay(), cells = '';
+    var H = V.home, m = B.month, first = m + '-01', last = monthEnd(m), lead = D(first).getUTCDay(), cells = '', hol = [];
     for (var i = 0; i < lead; i++) cells += '<span></span>';
     for (var d = first; d <= last; d = add(d, 1)) {
-      var k = B.busy && B.busy[d], past = d < H.today, closed = d > H.open_until;
+      var hn = holi(d), k = B.busy && B.busy[d], past = d < H.today, closed = d > H.open_until;
       // 입실일을 고른 뒤에는, 뒤따르는 첫 '차 있는 날'도 퇴실일로는 고를 수 있음
       var asOut = B.in && !B.out && d > B.in && add(d, -1) <= H.open_until && B.busy && freeRange(B.in, d);
       var off = !B.busy || past || (!asOut && (k || closed));
       var cls = past || closed ? ' off' : k ? ' ' + k : ''; if (asOut && (k || closed)) cls += ' out-ok';
-      if (d === B.in) cls += ' sel in' + (B.out ? ' has' : ''); if (d === B.out) cls += ' sel out'; if (B.out && d > B.in && d < B.out) cls += ' mid'; if (d === H.today) cls += ' today';
+      if (d === B.in) cls += ' sel in' + (B.out ? ' has' : ''); if (d === B.out) cls += ' sel out'; if (B.out && d > B.in && d < B.out) cls += ' mid'; if (d === H.today) cls += ' today'; if (hn || D(d).getUTCDay() === 0) cls += ' red'; if (hn) hol.push((+d.slice(8)) + '일 ' + hn);
       var say = past ? '지난 날' : closed ? '아직 안 열림' : k === 'mine' ? '내 예약' : k === 'block' ? '예약 불가' : k ? '예약됨' : '예약 가능';
-      cells += '<button type="button" class="cd' + cls + '" data-act="day" data-d="' + d + '"' + (off ? ' disabled' : '') + ' aria-label="' + mdw(d) + ', ' + (asOut && k ? '퇴실 가능' : say) + '"' + (d === B.in || d === B.out ? ' aria-pressed="true"' : '') + '><b>' + (+d.slice(8)) + '</b>' + (k === 'mine' && !past ? '<i>내 예약</i>' : '') + '</button>';
+      cells += '<button type="button" class="cd' + cls + '" data-act="day" data-d="' + d + '"' + (off ? ' disabled' : '') + ' aria-label="' + mdw(d) + (hn ? ' ' + hn : '') + ', ' + (asOut && k ? '퇴실 가능' : say) + '"' + (d === B.in || d === B.out ? ' aria-pressed="true"' : '') + '><b>' + (+d.slice(8)) + '</b>' + (k === 'mine' && !past ? '<i>내 예약</i>' : hn ? '<i>' + esc(holiShort(d)) + '</i>' : '') + '</button>';
     }
     return '<div class="cal"><div class="cal-h"><button type="button" class="cal-n" data-act="mon" data-v="-1" aria-label="이전 달"' + (m <= monthOf(H.today) ? ' disabled' : '') + '>‹</button><b aria-live="polite">' + m.slice(0, 4) + '년 ' + (+m.slice(5)) + '월</b>' +
       '<button type="button" class="cal-n" data-act="mon" data-v="1" aria-label="다음 달"' + (m >= monthOf(H.open_until) ? ' disabled' : '') + '>›</button></div><div class="cal-g cal-w" aria-hidden="true">' + WEEK.map(function (w) { return '<span>' + w + '</span>'; }).join('') + '</div><div class="cal-g">' + cells + '</div>' +
-      '<p class="cal-k"><span><i class="k-free"></i>가능</span><span><i class="k-busy"></i>예약됨·불가</span></p></div>';
+      '<p class="cal-k"><span><i class="k-free"></i>가능</span><span><i class="k-busy"></i>예약됨·불가</span></p>' + (hol.length ? '<p class="cal-hol"><b>공휴일</b> ' + esc(hol.join(', ')) + '</p>' : '') + '</div>';
   }
   function quotaCheck() {   // 고른 날짜가 해마다 남은 일수 안인지
     var out = [], y0 = +B.in.slice(0, 4), y1 = +add(B.out, -1).slice(0, 4);
@@ -265,7 +268,7 @@
     try { sessionStorage.setItem(SSO_KEY, String(Date.now())); } catch (e) {}
     location.replace('../?next=' + encodeURIComponent(location.href));
   }
-  Object.assign(V, { esc: esc, $: $, $$: $$, add: add, diff: diff, D: D, md: md, mdw: mdw, ymdw: ymdw, monthOf: monthOf, addMonth: addMonth, monthEnd: monthEnd, WEEK: WEEK, toast: toast, busy: busy, rpc: rpc, mailFn: mailFn, sendMails: sendMails, shell: shell, tabs: tabs, drawer: drawer, closeDrawer: closeDrawer, refresh: refresh, route: route, app: app });
+  Object.assign(V, { esc: esc, holi: holi, holiShort: holiShort, $: $, $$: $$, add: add, diff: diff, D: D, md: md, mdw: mdw, ymdw: ymdw, monthOf: monthOf, addMonth: addMonth, monthEnd: monthEnd, WEEK: WEEK, toast: toast, busy: busy, rpc: rpc, mailFn: mailFn, sendMails: sendMails, shell: shell, tabs: tabs, drawer: drawer, closeDrawer: closeDrawer, refresh: refresh, route: route, app: app });
   async function boot() {
     if (!window.supabase || !C.SUPABASE_URL || !C.SUPABASE_KEY) return fatal('설정을 읽지 못했어요', '포털 설정(config.js)을 읽지 못했어요. 포털 관리자에게 알려 주세요.');
     sb = window.supabase.createClient(C.SUPABASE_URL, C.SUPABASE_KEY, { auth: { storage: authStorage, persistSession: true, autoRefreshToken: true, detectSessionInUrl: false } });
