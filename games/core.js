@@ -5,6 +5,7 @@
      mount(칸, { puzzle, saved, onChange(상태), onSolved(답) }) → { reset(), lock(), destroy() } 뿐이고,
      시작·이어 하기·시간 재기·정답 내기·순위표는 이 파일이 맡습니다.
    - 시간과 정답은 서버(DB 함수 game_start, game_finish)가 확인합니다. 화면의 시계는 보여 주기만 합니다.
+   - 단계 게임(kind: 'stage'): #/<게임id>. 게임은 mount(칸, { user, me, finish(단계, 옮긴 순서) }) → { destroy() }
    - 팀 게임(catalog의 kind: 'team'): #/<게임id> 팀 만들기·참가, #/<게임id>/<팀 코드> 팀 화면.
      팀 화면의 틀(멤버, 초대 코드, 나가기, 상태 조회 team_state, 서버 시계 맞추기)은 이 파일이 맡고,
      게임은 mount(칸, ctx) → { update(상태), destroy() }로 가운데 무대만 그립니다.
@@ -68,6 +69,11 @@
     finish: function (run, answer) { return rpc('game_finish', { p_run: run, p_answer: answer }); },
     board: function (game, level, limit) { return rpc('game_board', { p_game: game, p_level: level, p_limit: limit || 20 }); }
   };
+  var sapi = {   // 단계를 차례로 깨는 게임(kind: 'stage')
+    me: function () { return rpc('gd_me'); },
+    board: function (limit) { return rpc('gd_board', { p_limit: limit || 20 }); },
+    finish: function (stage, log) { return rpc('gd_finish', { p_stage: stage, p_log: log }); }
+  };
   var tapi = {   // 팀 게임
     list: function (game) { return rpc('team_list', { p_game: game }); },
     create: function (game, name) { return rpc('team_create', { p_game: game, p_name: name || null }); },
@@ -111,7 +117,7 @@
       prev = r.rank;
       out.push('<li class="' + (r.me ? 'me' : '') + (r.rank <= 3 ? ' top' + r.rank : '') + '">' +
         '<span class="rk">' + r.rank + '</span>' +
-        '<span class="who"><b>' + esc(r.name) + (r.me ? ' <em>나</em>' : '') + '</b><small>' + esc(r.dept || '') + (opts.compact ? '' : ' · ' + r.solved + '판 · ' + when(r.achieved_at)) + '</small></span>' +
+        '<span class="who"><b>' + esc(r.name) + (r.me ? ' <em>나</em>' : '') + '</b><small>' + esc(r.dept || '') + (opts.compact ? '' : ' · ' + (opts.unit ? opts.unit + ' ' + r.solved + '개' : r.solved + '판') + ' · ' + when(r.achieved_at)) + '</small></span>' +
         '<span class="tm">' + rec(opts.game, r.best_ms) + '</span></li>');
     });
     return '<ol class="g-board' + (opts.compact ? ' compact' : '') + '">' + out.join('') + '</ol>';
@@ -147,6 +153,10 @@
           '<a class="btn btn-p" href="#/' + esc(g.id) + '">팀 만들기·참가</a></div>' +
           '<div class="g-tops g-tops-2"><section><h3>지금 열린 팀</h3><div class="g-tlist" data-g="' + esc(g.id) + '"><p class="g-empty">불러오는 중…</p></div></section>' +
           '<section><h3>우승 순위 <span>우승 횟수</span></h3><div class="g-twins" data-g="' + esc(g.id) + '"><p class="g-empty">불러오는 중…</p></div></section></div></article>';
+        if (g.kind === 'stage') return '<article class="g-card"><div class="g-card-h"><div class="g-art" aria-hidden="true">' + art(g.id) + '</div><div><h2>' + esc(g.name) + '</h2><p>' + esc(g.tagline) + '</p></div>' +
+          '<a class="btn btn-p" href="#/' + esc(g.id) + '">하러 가기</a></div>' +
+          '<div class="g-tops g-tops-2"><section><h3>순위 <span>총점</span></h3><div class="g-stop" data-g="' + esc(g.id) + '"><p class="g-empty">불러오는 중…</p></div></section>' +
+          '<section><h3>내 기록</h3><div class="g-smine"><p class="g-empty">불러오는 중…</p></div></section></div></article>';
         return '<article class="g-card"><div class="g-card-h"><div class="g-art" aria-hidden="true">' + art(g.id) + '</div><div><h2>' + esc(g.name) + '</h2><p>' + esc(g.tagline) + '</p></div>' +
           '<a class="btn btn-p" href="#/' + esc(g.id) + '">하러 가기</a></div>' +
           '<div class="g-tops">' + g.levels.map(function (l) {
@@ -164,6 +174,11 @@
     Array.prototype.forEach.call(document.querySelectorAll('.g-twins'), function (b) {
       tapi.wins(b.dataset.g, 3).then(function (r) { b.innerHTML = winsHtml(r, { compact: true }); }, function (e) { bad(b, e); });
     });
+    var sb1 = $('.g-stop'), sm = $('.g-smine');
+    if (sb1) sapi.board(3).then(function (r) { sb1.innerHTML = boardHtml(r, { compact: true, game: sb1.dataset.g }); }, function (e) { bad(sb1, e); });
+    if (sm) sapi.me().then(function (m) {
+      sm.innerHTML = m.cleared ? '<p class="g-mypt"><b>' + m.total.toLocaleString('ko-KR') + '점</b><span>' + m.rank + '위 / ' + m.players + '명 · 주문 ' + m.scores.length + '개 완료</span></p>' : '<p class="g-empty">아직 기록이 없어요. 첫 주문부터 시작해 보세요.</p>';
+    }, function (e) { bad(sm, e); });
     await Promise.all(boxes.map(async function (b) {
       try {
         var rows = await api.board(b.dataset.g, b.dataset.l, 3);
@@ -177,6 +192,7 @@
     if (id === 'slitherlink') return '<svg viewBox="-0.3 -0.3 3.6 3.6"><path d="M0 0H2V1H3V3H1V2H0Z" fill="none" stroke="currentColor" stroke-width=".16" stroke-linejoin="round"/>' +
       [0, 1, 2, 3].map(function (r) { return [0, 1, 2, 3].map(function (c) { return '<circle cx="' + c + '" cy="' + r + '" r=".09"/>'; }).join(''); }).join('') +
       '<text x="1.5" y="1.5" font-size=".7" text-anchor="middle" dominant-baseline="central">2</text><text x=".5" y="2.5" font-size=".7" text-anchor="middle" dominant-baseline="central">3</text></svg>';
+    if (id === 'gyeongdan') return '<svg viewBox="0 0 24 24"><path d="M12 1.5v21" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><circle cx="12" cy="6" r="3.6" fill="var(--red)"/><circle cx="12" cy="12.2" r="3.6"/><circle cx="12" cy="18.4" r="3.6" fill="#fff" stroke="currentColor" stroke-width="1.4"/></svg>';
     if (id === 'timing') return '<svg viewBox="0 0 24 24"><circle cx="12" cy="13.5" r="8" fill="none" stroke="currentColor" stroke-width="1.6"/>' +
       '<path d="M10 2.8h4M12 2.8v2.7M18.4 6.6l1.4-1.4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>' +
       '<path d="M12 13.5V8.6" stroke="var(--red)" stroke-width="1.8" stroke-linecap="round"/><circle cx="12" cy="13.5" r="1.3" fill="var(--red)"/></svg>';
@@ -190,7 +206,7 @@
     if (loading[g.id]) return loading[g.id].p;
     var d = {}; d.p = new Promise(function (ok, no) { d.ok = ok; d.no = no; });
     loading[g.id] = d;
-    var s = document.createElement('script'); s.src = g.src + '?v=1'; s.async = true;
+    var s = document.createElement('script'); s.src = g.src + '?v=2'; s.async = true;
     s.onerror = function () { delete loading[g.id]; d.no(new Error('게임 파일을 불러오지 못했어요.')); };
     document.head.appendChild(s);
     return d.p;
@@ -289,6 +305,30 @@
       LS.del(key);
     }
     if (alive) intro();
+  }
+
+  /* ───── 화면: 단계 게임 ───── */
+  async function viewStage(g) {
+    app.innerHTML = shell('<div class="wrap g-play gd-play"><div class="g-head"><a class="g-back" href="#/">← 미니게임</a><h1>' + esc(g.name) + '</h1>' + rulesHtml(g) + '</div>' +
+      '<div class="g-grid"><section class="g-stage" aria-label="' + esc(g.name) + '"><div id="g-area"><p class="g-empty">불러오는 중…</p></div></section>' +
+      '<aside class="g-side"><h2>총점 순위</h2><div id="g-rank"><p class="g-empty">불러오는 중…</p></div></aside></div></div>');
+    bindShell();
+    document.title = g.name + ' · 미니게임 · 엔투소프트 통합 포털';
+    var alive = true, ctrl = null, area = $('#g-area'), rank = $('#g-rank');
+    view = { destroy: function () { alive = false; if (ctrl) ctrl.destroy(); } };
+    function board() {
+      return sapi.board(20).then(function (r) { if (alive) rank.innerHTML = boardHtml(r, { game: g.id, unit: '주문' }); }, function (e) { if (alive) rank.innerHTML = '<p class="err">' + (setupMissing(e) ? 'DB 준비가 필요해요. 관리자에게 알려 주세요.' : '순위를 불러오지 못했어요.') + '</p>'; });
+    }
+    board();
+    try {
+      var got = await Promise.all([loadGame(g), sapi.me()]);
+      if (!alive) return;
+      area.innerHTML = '';
+      ctrl = got[0].mount(area, { user: me.email, me: got[1], finish: async function (stage, log) {
+        var r; try { r = await sapi.finish(stage, log); } catch (e) { if (e.code !== 'P0001') { var x = new Error('점수를 저장하지 못했어요. 인터넷 연결을 확인하고 다시 눌러 주세요.'); x.code = e.code; throw x; } throw e; }
+        board(); return r;
+      } });
+    } catch (e) { if (alive) area.innerHTML = '<p class="err">' + esc(setupMissing(e) ? 'DB 준비가 필요해요. 관리자에게 알려 주세요.' : e.message) + '</p>'; }
   }
 
   /* ───── 화면: 팀 게임 — 팀 만들기·참가 ───── */
@@ -429,6 +469,7 @@
     var g = m && gameById(m[1]);
     window.scrollTo(0, 0);
     if (g && g.kind === 'team') return m[2] ? viewTeamRoom(g, m[2].toUpperCase()) : viewTeamHome(g);
+    if (g && g.kind === 'stage') return viewStage(g);
     if (g) return viewGame(g, m[2]);
     return viewHub();
   }

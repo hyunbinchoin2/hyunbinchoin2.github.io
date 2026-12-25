@@ -1,0 +1,109 @@
+/* 경단 꼬치 가게: 받은 웹 버전의 모양을 .gd 안으로 가둔 것(포털 화면에 영향 없음) */
+/* 글씨체 Jua (SIL Open Font License) */
+@font-face{font-family:GdJua;src:url(fonts/jua-korean-400-normal.woff2) format("woff2");font-display:swap}
+@font-face{font-family:GdJua;src:url(fonts/jua-latin-400-normal.woff2) format("woff2");font-display:swap;unicode-range:U+0000-00FF,U+2000-206F}
+
+.gd{--wall:#9fdcd9;--wall2:#c9efe6;--gink:#2a2148;--gred:#e2433a;--white:#fff8ea;--yel:#ffd23f;--wood:#c9803f;--wood2:#a5622b;--card:#fff8ea;display:flex;flex-direction:column;width:100%;height:clamp(600px,calc(100dvh - 210px),820px);border-radius:20px;overflow:hidden;background:linear-gradient(var(--wall2),var(--wall) 45%);color:var(--gink);font:17px/1.4 GdJua,"Apple SD Gothic Neo","Noto Sans KR",sans-serif;user-select:none;-webkit-user-select:none;touch-action:manipulation}
+.gd *{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
+.gd button{font:inherit;color:inherit;border:0;background:none;padding:0;cursor:pointer}
+.gd button:focus-visible{outline:3px solid #2a2148;outline-offset:2px;border-radius:12px}
+.gd-pts{flex:none;display:flex;justify-content:center;gap:8px 20px;padding:4px 12px 0;font-size:16px}
+.gd-pts b{font-weight:400;font-size:19px}
+@media (prefers-reduced-motion:reduce){.gd *,.gd *::before,.gd *::after{animation:none!important;transition:none!important}}
+
+/* ===== 간판, 차양, 손님 ===== */
+.gd .gd-head{flex:none;background:var(--gred);color:#fff8ea;padding:calc(var(--st,0px) + 10px) 16px 8px;text-align:center;position:relative}
+.gd .gd-name{margin:0;font-size:22px;line-height:1.15;font-weight:400}
+.gd .gd-head p{margin:0;font-size:15px}
+.gd #gd-set,.gd #gd-cup{position:absolute;left:8px;bottom:6px;width:44px;height:44px;display:grid;place-items:center}
+.gd #gd-cup{left:52px}
+.gd .gd-awn{flex:none;height:26px;background:repeating-linear-gradient(90deg,var(--gred) 0 30px,var(--white) 30px 60px);-webkit-mask:radial-gradient(circle at 15px 11px,#000 14.5px,#0000 15px) 0 0/30px 26px repeat-x,linear-gradient(#000 0 0) 0 0/100% 11px no-repeat;mask:radial-gradient(circle at 15px 11px,#000 14.5px,#0000 15px) 0 0/30px 26px repeat-x,linear-gradient(#000 0 0) 0 0/100% 11px no-repeat}
+.gd #gd-guests{flex:none;display:flex;justify-content:center;width:100%;max-width:560px;margin:0 auto;padding:4px 12px 0}
+.gd .gd-g{flex:1 1 0;max-width:74px}
+.gd .gd-g svg{display:block;width:100%;overflow:visible}
+.gd .gd-g .hd{transition:transform .3s;transform-origin:40px 110px}
+.gd .gd-g.ok .hd{animation:gd-hop .5s 2}
+.gd .gd-g .yes,.gd .gd-g.ok .sad{display:none}.gd .gd-g.ok .yes{display:inline}
+@keyframes gd-hop{50%{transform:translateY(-10px) rotate(4deg)}}
+.gd .gd-shelf{flex:none;height:16px;background:var(--wood);border-bottom:5px solid var(--wood2)}
+
+/* ===== 게임판과 아래 버튼 ===== */
+.gd .gd-main{flex:1;position:relative;width:100%;max-width:620px;margin:0 auto}
+.gd #gd-board{position:absolute;inset:6px 10px}
+.gd .gd-sk{position:absolute;left:0;top:0}
+.gd .gd-sk svg{display:block;width:100%;height:100%;overflow:visible}
+.gd .gd-sk .band{opacity:0;transition:opacity .3s}
+.gd .gd-sk.done .band{opacity:1}
+.gd .gd-sk.gd-hint::after{content:"";position:absolute;inset:-2px;border:5px solid var(--gred);border-radius:18px;animation:gd-bl .7s infinite alternate}
+@keyframes gd-bl{to{opacity:.35}}
+.gd .gd-d{position:absolute;left:0;top:0;pointer-events:none;will-change:transform}
+.gd .gd-d svg{display:block;width:100%;height:100%;overflow:visible}
+.gd #gd-msg{position:absolute;left:50%;top:-20px;transform:translateX(-50%);width:max-content;max-width:92%;background:#2a2148;color:#fff8ea;border-radius:16px;padding:9px 16px;font-size:16px;text-align:center;word-break:keep-all;opacity:0;transition:opacity .25s;pointer-events:none;z-index:9}
+.gd #gd-msg.on{opacity:1}
+.gd .gd-nav{flex:none;background:var(--wood);border-top:6px solid var(--wood2);padding:10px 12px calc(var(--sb,0px) + 10px)}
+.gd .gd-nav div{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;max-width:520px;margin:auto}
+.gd .gd-nav button{height:62px;background:var(--white);color:#2a2148;border-radius:16px;box-shadow:0 4px 0 #0003;font-size:14px;display:grid;place-items:center;align-content:center;gap:2px;position:relative}
+.gd .gd-nav button:active{transform:translateY(3px);box-shadow:0 1px 0 #0003}
+.gd .gd-nav button:disabled{opacity:.5}
+.gd .gd-nav b{position:absolute;right:-3px;top:-7px;min-width:24px;height:24px;border-radius:12px;background:var(--gred);color:#fff;font-size:14px;line-height:24px;font-weight:400}
+
+/* ===== 팝업: 완료, 설정, 게임 방법, 기록 ===== */
+.gd .gd-pop{position:fixed;inset:0;background:#1a1238b0;display:none;place-items:center;padding:20px;z-index:80}
+.gd .gd-pop.on{display:grid}
+.gd .gd-card{width:100%;max-width:340px;background:var(--card);border-radius:28px;padding:26px 22px;text-align:center;box-shadow:0 8px 0 #0004}
+.gd .gd-card h2{margin:0 0 6px;font-size:32px;line-height:1.1;font-weight:400}
+.gd .gd-card p{margin:0 0 16px;word-break:keep-all}
+.gd .gd-big{display:block;width:100%;min-height:54px;border-radius:18px;background:var(--gred);color:#fff;font-size:20px;box-shadow:0 5px 0 #a82a24;margin-top:12px}
+.gd .gd-row{display:flex;align-items:center;justify-content:space-between;min-height:56px;font-size:18px}
+.gd .gd-row .gd-sw{min-width:76px;height:44px;border-radius:22px;background:#0002;font-size:16px}
+.gd .gd-row .gd-sw[aria-pressed=true]{background:var(--yel);color:#2a2148}
+.gd .gd-step{display:flex;align-items:center;gap:4px}.gd .gd-step button{width:44px;height:44px;border-radius:22px;background:var(--yel);color:#2a2148;font-size:22px}.gd .gd-step button:disabled{opacity:.4}.gd .gd-step span{min-width:44px}
+.gd .gd-sub{min-height:48px;margin-top:10px;width:100%}
+.gd .gd-card.gd-long{max-width:400px;max-height:100%;overflow-y:auto;text-align:left;touch-action:pan-y;padding:24px 20px}
+.gd .gd-long h2{text-align:center;margin-bottom:14px}
+.gd .gd-yes1{background:var(--yel);color:#2a2148;border-radius:18px;padding:14px 16px;margin-bottom:8px;word-break:keep-all}
+.gd .gd-yes1 strong{display:block;font-size:20px;line-height:1.25;font-weight:400;margin-bottom:4px}
+.gd .gd-how{list-style:none;margin:0;padding:0}
+.gd .gd-how li{display:grid;grid-template-columns:56px minmax(0,1fr);gap:12px;align-items:center;padding:10px 0;word-break:keep-all;font-size:16px}
+.gd .gd-how svg{width:56px;height:56px}.gd .gd-how strong{display:block;font-size:18px;font-weight:400}
+.gd .gd-tot{text-align:center;font-size:44px;line-height:1.1;margin:0!important}
+.gd .gd-long .gd-cen{text-align:center}
+.gd #gd-tops{list-style:none;margin:0;padding:0}.gd #gd-tops li{display:flex;justify-content:space-between;padding:7px 4px;font-size:17px}
+.gd #gd-party{height:120px;display:flex;justify-content:center;gap:0}
+.gd #gd-party svg{height:120px;overflow:visible;animation:gd-hop .6s infinite}
+.gd #gd-party svg:nth-child(2){animation-delay:.2s}
+
+.gd .gd-big:disabled{opacity:.6}
+.gd .gd-card p b{font-weight:400;color:var(--gred)}
+.gd-play .g-grid{margin-top:16px}
+.gd .gd-sk::before{content:"";position:absolute;inset:-6px calc(var(--gx,0px)/-2)}
+.gd .gd-pop .gd-card{max-height:100%;overflow-y:auto}
+/* 휴대폰: 포털 머리글을 고정하지 않고, 게임을 화면 가득 키움 */
+@media(max-width:560px){
+  .top:has(~ .gmain .gd){position:static}
+  .gd{height:clamp(500px,calc(100dvh - 12px),820px);border-radius:14px;scroll-margin-top:6px}
+  .gd-play .g-stage{margin-inline:-10px}
+  .gd .gd-head{padding:6px 100px 4px 100px;min-height:44px;display:grid;place-content:center}
+  .gd .gd-name{display:none}.gd .gd-head p{font-size:19px}
+  .gd #gd-set,.gd #gd-cup{bottom:0}
+  .gd .gd-awn{height:18px;-webkit-mask-size:30px 18px,100% 4px;mask-size:30px 18px,100% 4px;-webkit-mask-position:0 -8px,0 0;mask-position:0 -8px,0 0;-webkit-mask-repeat:repeat-x,no-repeat;mask-repeat:repeat-x,no-repeat}
+  .gd-pts{padding-top:2px}
+  .gd .gd-g{max-width:52px}
+  .gd .gd-shelf{height:11px;border-bottom-width:4px}
+  .gd #gd-board{inset:4px 6px}
+  .gd .gd-nav{padding:8px 10px;border-top-width:4px}.gd .gd-nav button{height:52px}
+}
+@media(max-width:345px){.gd-pts{font-size:13px;gap:4px 12px}.gd-pts span{white-space:nowrap}.gd-pts b{font-size:15px}.gd .gd-head p{font-size:16px;white-space:nowrap}.gd #gd-msg{font-size:13px}}
+/* 휴대폰 가로: 왼쪽에 손님과 버튼, 오른쪽에 꼬치 */
+@media(orientation:landscape) and (max-height:500px){
+  .top:has(~ .gmain .gd){position:static}
+  .gd{height:max(300px,calc(100dvh - 12px));border-radius:14px;scroll-margin-top:6px;display:grid;grid-template-columns:220px minmax(0,1fr);grid-template-rows:44px auto minmax(0,1fr) auto}
+  .gd .gd-head{grid-column:1/-1;padding:0 100px;display:flex;gap:12px;align-items:center;justify-content:center}.gd .gd-head p{font-size:17px}
+  .gd #gd-set,.gd #gd-cup{bottom:0}
+  .gd .gd-awn,.gd .gd-shelf{display:none}
+  .gd-pts{grid-area:2/1;display:grid;gap:0;justify-items:center;padding:8px 6px 0}
+  .gd #gd-guests{grid-area:3/1;flex-wrap:wrap;align-content:center;padding:0 8px}.gd .gd-g{flex:0 0 38px}
+  .gd .gd-main{grid-area:2/2/5/3;max-width:none}.gd #gd-msg{top:4px}
+  .gd .gd-nav{grid-area:4/1;border-top:0;background:none;padding:8px}.gd .gd-nav div{grid-template-columns:1fr 1fr;gap:8px}.gd .gd-nav button{height:46px}
+  .gd .gd-pop{padding:10px}.gd .gd-pop .gd-card{padding:14px 20px}.gd #gd-party{display:none}.gd .gd-card h2{font-size:26px}.gd .gd-row{min-height:48px}
+}
