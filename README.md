@@ -49,6 +49,7 @@
 | `games/` | 미니게임 화면. `catalog.js`(게임 목록), `core.js`(공통 틀: 로그인, 시작·이어 하기, 시계, 순위표, 팀 게임의 팀 화면), `<게임>/game.js`(게임마다 판 그리기). 지금 게임: `slitherlink`(혼자), `timing`(팀, N초 맞추기) |
 | `games/gyeongdan/` | 미니게임 '경단 꼬치 가게'(화면, 모양, 글씨체 Jua) |
 | `supabase/upgrade-gyeongdan.sql` | '경단 꼬치 가게' 주문 1,000개와 점수 확인·총점 순위 함수 |
+| `favicon.ico` | 같은 주소 아래에서 아이콘을 따로 정하지 않은 화면에 브라우저가 쓰는 기본 아이콘 |
 | `supabase/upgrade-games.sql` | 미니게임 표(게임, 문제, 기록, 팀·판·라운드)와 정답 확인·순위·팀 함수. 문제는 들어 있지 않습니다 |
 | `ssl/` | SSL 인증서 관리 화면(`index.html`, `app.js`, `ssl.css`). 고객사·도메인 목록은 들어 있지 않고, 로그인한 관리자에게 DB에서 받아 그립니다 |
 | `villa/` | 엔투별장예약 화면(`app.js` 직원, `admin.js` 관리). 별장 주소·사진·출입 정보는 들어 있지 않고 DB에서 받습니다 |
