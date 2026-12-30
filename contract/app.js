@@ -110,7 +110,7 @@
   function askOtp() {
     if (asking) return asking;
     asking = new Promise(function (ok) {
-      var back = document.activeElement, d = document.createElement('div'); d.className = 'otp-ov'; d.innerHTML = '<div class="otp-c" role="dialog" aria-modal="true" aria-labelledby="ov-h"><h2 id="ov-h">OTP를 다시 확인해 주세요</h2><p>확인한 지 8시간이 지났어요. 쓰던 내용은 그대로 있어요.</p>' + otpForm('ov') + '</div>'; document.body.appendChild(d);
+      var back = document.activeElement, d = document.createElement('div'); d.className = 'otp-ov'; d.innerHTML = '<div class="otp-c" role="dialog" aria-modal="true" aria-labelledby="ov-h"><h2 id="ov-h">OTP를 다시 확인해 주세요</h2><p>오래 열어 두었거나 다른 창에서 이 페이지를 열고 닫으면 다시 확인해요. 쓰던 내용은 그대로 있어요.</p>' + otpForm('ov') + '</div>'; document.body.appendChild(d);
       d.addEventListener('keydown', function (e) { e.stopPropagation(); if (e.key === 'Tab') { var i = $('input', d), b = $('button', d); e.preventDefault(); (document.activeElement === i ? b : i).focus(); } });
       bindOtp('ov', function () { d.remove(); asking = null; if (back && back.focus) back.focus(); ok(); });
     });
@@ -118,7 +118,7 @@
   }
   async function viewOtp() {
     var done = async function () { await refresh(); route(); };
-    if (H.otp === 'code') { app.innerHTML = shell('<div class="wrap"><div class="ct-otp"><h1>OTP 확인</h1><p>한 번 확인하면 8시간 동안 열려요.</p>' + otpForm('ot') + '<p class="hint">휴대폰을 바꿨거나 앱을 지웠다면 다른 포털 관리자에게 OTP 초기화를 부탁해 주세요.</p></div></div>'); return bindOtp('ot', done); }
+    if (H.otp === 'code') { app.innerHTML = shell('<div class="wrap"><div class="ct-otp"><h1>OTP 확인</h1><p>이 페이지에 들어올 때마다 확인해요.</p>' + otpForm('ot') + '<p class="hint">휴대폰을 바꿨거나 앱을 지웠다면 다른 포털 관리자에게 OTP 초기화를 부탁해 주세요.</p></div></div>'); return bindOtp('ot', done); }
     app.innerHTML = shell('<div class="wrap"><div class="ct-otp"><h1>OTP 등록</h1><p>이 페이지는 로그인한 뒤 휴대폰 인증 앱의 번호까지 확인해야 열려요. 처음 한 번만 등록하면 돼요.</p><div id="ot-b"><p class="hint">불러오는 중…</p></div></div></div>');
     var r; try { r = await call('ct_otp_start'); } catch (e) { $('#ot-b').innerHTML = '<p class="err">' + esc(e.message) + '</p>'; return; }
     var uri = 'otpauth://totp/' + encodeURIComponent(OTP_NAME) + ':' + encodeURIComponent(r.account) + '?secret=' + r.secret + '&issuer=' + encodeURIComponent(OTP_NAME), q = window.qrcode(0, 'M'); q.addData(uri); q.make();
@@ -432,12 +432,21 @@
     try { sessionStorage.setItem(SSO_KEY, String(Date.now())); } catch (e) {}
     location.replace('../?next=' + encodeURIComponent(location.href));
   }
+  // 페이지를 닫거나 새로고침하거나 다른 곳으로 가면 DB 쪽도 바로 잠금. 뒤로 가기로 되살아난 화면은 처음부터 다시
+  var token = '';
+  window.addEventListener('pagehide', function () {
+    if (!token || !H || H.otp) return;
+    try { fetch(C.SUPABASE_URL.replace(/\/$/, '') + '/rest/v1/rpc/ct_otp_lock', { method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json', apikey: C.SUPABASE_KEY, Authorization: 'Bearer ' + token }, body: '{}' }).catch(function () {}); } catch (e) {}
+  });
+  window.addEventListener('pageshow', function (e) { if (e.persisted) location.reload(); });
   async function boot() {
     if (!window.supabase || !C.SUPABASE_URL || !C.SUPABASE_KEY) return fatal('설정을 읽지 못했어요', '포털 설정(config.js)을 읽지 못했어요. 포털 관리자에게 알려 주세요.');
     sb = window.supabase.createClient(C.SUPABASE_URL, C.SUPABASE_KEY, { auth: { storage: authStorage, persistSession: true, autoRefreshToken: true, detectSessionInUrl: false } });
     var s = null; try { s = (await sb.auth.getSession()).data.session; } catch (e) {}
     if (!s) return toLogin();
-    try { H = await rpc('ct_home'); try { sessionStorage.removeItem(SSO_KEY); } catch (e) {} }
+    token = s.access_token; sb.auth.onAuthStateChange(function (_, n) { token = n ? n.access_token : ''; });
+    // 들어올 때마다 OTP를 새로 확인: 먼저 잠그고 시작
+    try { try { await call('ct_otp_lock'); } catch (e) { if (e.code !== 'PGRST202') throw e; } H = await rpc('ct_home'); try { sessionStorage.removeItem(SSO_KEY); } catch (e) {} }
     catch (e) {
       if (e.code === 'P0001') return fatal('페이지를 찾을 수 없어요', '주소를 다시 확인해 주세요.');
       if (e.code === 'PGRST202' || e.code === '42883') return fatal('준비 중이에요', '아직 설치가 끝나지 않았어요. 포털 관리자에게 알려 주세요.');
