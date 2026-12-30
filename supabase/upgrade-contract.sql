@@ -2,6 +2,7 @@
 -- 계약·계산서 관리 (/contract/): 계약을 등록하고 회차(계약금·중도금·잔금 등)마다 세금계산서와 돈이 오갔는지 체크합니다.
 --   · ct_access에 지정된 사람만 읽고 쓸 수 있습니다. 표는 모두 잠그고, 함수가 매번 지정 여부를 다시 확인합니다.
 --   · 포털 관리자도 지정되지 않으면 내용을 볼 수 없습니다. 관리자는 '접근 권한'만 관리합니다(그 기록도 남음).
+--   · 포털 로그인(SSO)에 더해 인증 앱(OTP) 번호를 확인해야 열립니다. 한 번 확인하면 그 로그인에서 8시간 동안 열립니다.
 --   · ct_log(이력)는 고치거나 지울 수 없습니다.
 -- Supabase SQL Editor에서 실행하세요. 여러 번 실행해도 데이터는 그대로입니다.
 -- 고객사 이름, 계약 내용, 직원 메일은 이 파일에 넣지 마세요(공개 저장소).
@@ -65,8 +66,17 @@ create table if not exists public.ct_mail (
 );
 create unique index if not exists ct_mail_once on public.ct_mail (day, email) where ok;
 
+-- OTP: 사람마다 비밀키 하나. secret은 화면(함수)으로 등록할 때 한 번만 나감
+create table if not exists public.ct_otp (
+  email text primary key, secret bytea not null, confirmed_at timestamptz, last_step bigint not null default 0,  -- last_step: 같은 번호를 다시 쓰지 못하게
+  fails int not null default 0, locked_until timestamptz, created_at timestamptz not null default now()
+);
+-- OTP를 확인한 로그인(세션). 로그아웃하고 다시 로그인하면 새로 확인해야 함
+create table if not exists public.ct_unlock (email text not null, sid text not null, until timestamptz not null, primary key (email, sid));
+do $$ begin if not exists (select 1 from pg_extension where extname = 'pgcrypto') then create extension pgcrypto with schema extensions; end if; end $$;
+
 do $$ declare t text; begin
-  foreach t in array array['ct_access','ct_contracts','ct_items','ct_log','ct_mail'] loop
+  foreach t in array array['ct_otp','ct_unlock','ct_access','ct_contracts','ct_items','ct_log','ct_mail'] loop
     execute format('alter table public.%I enable row level security', t);
     execute format('revoke all on public.%I from anon, authenticated', t);
   end loop;
@@ -85,6 +95,30 @@ begin raise exception using errcode = 'P0001', message = p; end $$;
 create or replace function public.ct_today() returns date language sql stable as $$ select (now() at time zone 'Asia/Seoul')::date $$;
 create or replace function public.ct_won(n bigint) returns text language sql immutable as $$ select to_char(n, 'FM999,999,999,999,990') || '원' $$;
 
+-- 들어올 자격(활동 중인 회원이면서 지정됐거나 포털 관리자). OTP 등록·확인은 이 사람들만
+create or replace function public.ct_gate() returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from public.members m where m.email = public.current_email() and m.active and (m.role = 'admin' or exists (select 1 from public.ct_access a where a.email = m.email))) $$;
+-- 이 로그인에서 OTP를 확인했는지
+create or replace function public.ct_unlocked() returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from public.ct_unlock where email = public.current_email() and sid = coalesce(auth.jwt()->>'session_id', '') and sid <> '' and until > now()) $$;
+create or replace function public.ct_need_otp() returns void language plpgsql stable security definer set search_path = public as $$
+begin if not public.ct_unlocked() then perform public.ct_err('OTP 확인이 필요해요.'); end if; end $$;
+-- 관리 기능: 포털 관리자 + OTP
+create or replace function public.ct_need_admin() returns void language plpgsql stable security definer set search_path = public as $$
+begin if not public.is_admin() then perform public.ct_err('페이지를 찾을 수 없어요.'); end if; perform public.ct_need_otp(); end $$;
+-- 인증 앱 번호(RFC 6238, SHA-1, 30초, 6자리)
+create or replace function public.ct_totp(p_secret bytea, p_step bigint) returns text
+language plpgsql immutable set search_path = public, extensions as $$
+declare h bytea := hmac(int8send(p_step), p_secret, 'sha1'); o int := get_byte(h, 19) & 15;
+begin
+  return lpad(((((get_byte(h, o) & 127)::bigint << 24) | (get_byte(h, o + 1) << 16) | (get_byte(h, o + 2) << 8) | get_byte(h, o + 3)) % 1000000)::text, 6, '0');
+end $$;
+create or replace function public.ct_b32(p bytea) returns text language sql immutable as $$
+  select string_agg(substr('ABCDEFGHIJKLMNOPQRSTUVWXYZ234567', 1 + (select sum(get_bit(p, ((j / 8) * 8 + 7 - j % 8)) << (4 - (j - g * 5)))::int from generate_series(g * 5, g * 5 + 4) j), 1), '' order by g)
+  from generate_series(0, length(p) * 8 / 5 - 1) g $$;
+
 -- 지정된 사람인지(활동 중인 포털 회원 + ct_access). 아니면 이 페이지가 무엇인지도 알려 주지 않음
 create or replace function public.ct_need() returns text
 language plpgsql stable security definer set search_path = public as $$
@@ -93,6 +127,7 @@ begin
   if me = '' or not exists (select 1 from public.ct_access a join public.members m on m.email = a.email and m.active where a.email = me) then
     perform public.ct_err('페이지를 찾을 수 없어요.');
   end if;
+  perform public.ct_need_otp();
   return me;
 end $$;
 create or replace function public.ct_write(p_contract uuid, p_action text, p_detail text) returns void
@@ -112,6 +147,10 @@ begin
   select * into m from public.members where email = me and active;
   allowed := m.email is not null and exists (select 1 from public.ct_access where email = me);
   if not allowed and not public.is_admin() then perform public.ct_err('페이지를 찾을 수 없어요.'); end if;
+  if not public.ct_unlocked() then   -- OTP를 확인하기 전에는 이름 말고 아무것도 내려 주지 않음
+    return json_build_object('allowed', false, 'admin', false, 'otp', case when exists (select 1 from public.ct_otp where email = me and confirmed_at is not null) then 'code' else 'setup' end,
+      'me', json_build_object('email', m.email, 'name', m.name, 'dept', m.dept, 'role', m.role));
+  end if;
   if not allowed then   -- 지정되지 않은 포털 관리자: 권한 관리만
     return json_build_object('allowed', false, 'admin', true, 'me', json_build_object('email', m.email, 'name', m.name, 'dept', m.dept, 'role', m.role));
   end if;
@@ -127,6 +166,47 @@ begin
             'invoice_on', i.invoice_on, 'invoice_by', i.invoice_by, 'paid_on', i.paid_on, 'paid_by', i.paid_by) order by i.seq), '[]'::json) from public.ct_items i where i.contract_id = c.id)
       ) order by c.created_at desc), '[]'::json) from public.ct_contracts c where c.deleted_at is null));
 end $$;
+
+-- OTP 등록 시작: 아직 등록하지 않은 사람에게만 비밀키를 줌
+create or replace function public.ct_otp_start() returns json
+language plpgsql security definer set search_path = public, extensions as $$
+declare me text := public.current_email(); o public.ct_otp;
+begin
+  if not public.ct_gate() then perform public.ct_err('페이지를 찾을 수 없어요.'); end if;
+  insert into public.ct_otp (email, secret) values (me, gen_random_bytes(20)) on conflict do nothing;
+  select * into o from public.ct_otp where email = me;
+  if o.confirmed_at is not null then perform public.ct_err('이미 OTP를 등록했어요. 새로고침해 주세요.'); end if;
+  return json_build_object('secret', public.ct_b32(o.secret), 'account', me);
+end $$;
+-- 번호 확인. 틀린 횟수가 남아야 하므로 오류를 내지 않고 {ok, message}로 답함. 5번 틀리면 10분 잠금
+create or replace function public.ct_otp_verify(p_code text) returns json
+language plpgsql security definer set search_path = public as $$
+declare me text := public.current_email(); my_sid text := coalesce(auth.jwt()->>'session_id', ''); o public.ct_otp; c text := regexp_replace(coalesce(p_code, ''), '\D', '', 'g'); s bigint := floor(extract(epoch from now()) / 30); k bigint; hit bigint;
+begin
+  if not public.ct_gate() then perform public.ct_err('페이지를 찾을 수 없어요.'); end if;
+  if my_sid = '' then perform public.ct_err('로그인 정보를 확인하지 못했어요. 포털에서 로그아웃한 뒤 다시 로그인해 주세요.'); end if;
+  select * into o from public.ct_otp where email = me for update;
+  if o.email is null then perform public.ct_err('먼저 OTP를 등록해 주세요. 새로고침해 주세요.'); end if;
+  if o.locked_until > now() then return json_build_object('ok', false, 'message', '여러 번 틀려서 잠시 잠겼어요. ' || ceil(extract(epoch from o.locked_until - now()) / 60) || '분 뒤에 다시 해 주세요.'); end if;
+  if length(c) <> 6 then return json_build_object('ok', false, 'message', '6자리 번호를 넣어 주세요.'); end if;
+  for k in s - 1 .. s + 1 loop if k > o.last_step and public.ct_totp(o.secret, k) = c then hit := k; end if; end loop;
+  if hit is null then
+    if o.fails + 1 >= 5 then
+      update public.ct_otp set fails = 0, locked_until = now() + interval '10 minutes' where email = me;
+      perform public.ct_write(null, 'OTP 잠금', '번호를 5번 틀려 10분 동안 잠겼어요.');
+      return json_build_object('ok', false, 'message', '5번 틀려서 10분 동안 잠갔어요.');
+    end if;
+    update public.ct_otp set fails = o.fails + 1 where email = me;
+    return json_build_object('ok', false, 'message', case when c in (select public.ct_totp(o.secret, x) from generate_series(s - 1, s + 1) x) then '이미 쓴 번호예요. 다음 번호가 나오면 넣어 주세요.' else '번호가 맞지 않아요. 앱에 지금 보이는 번호를 넣어 주세요. (' || o.fails + 1 || '/5)' end);
+  end if;
+  update public.ct_otp set last_step = hit, fails = 0, locked_until = null, confirmed_at = coalesce(confirmed_at, now()) where email = me;
+  if o.confirmed_at is null then perform public.ct_write(null, 'OTP 등록', ''); end if;
+  delete from public.ct_unlock where until < now();
+  insert into public.ct_unlock (email, sid, until) values (me, my_sid, now() + interval '8 hours') on conflict (email, sid) do update set until = excluded.until;
+  return json_build_object('ok', true);
+end $$;
+create or replace function public.ct_otp_lock() returns void language plpgsql security definer set search_path = public as $$
+begin delete from public.ct_unlock where email = public.current_email() and sid = coalesce(auth.jwt()->>'session_id', ''); end $$;
 
 -- 등록·수정. p: {kind, partner, name, start, end, supply, no_vat, manager, memo, ver, items: [{id, label, basis, due, supply, pay_days}]}
 -- 이미 체크한 회차는 금액·발행일을 바꾸거나 지울 수 없음(체크를 먼저 취소)
@@ -330,20 +410,21 @@ $$;
 create or replace function public.ct_admin_access() returns json
 language plpgsql stable security definer set search_path = public as $$
 begin
-  if not public.is_admin() then perform public.ct_err('페이지를 찾을 수 없어요.'); end if;
-  return (select coalesce(json_agg(json_build_object('email', m.email, 'name', m.name, 'dept', m.dept, 'role', m.role, 'on', a.email is not null) order by (a.email is null), m.name), '[]'::json)
+  perform public.ct_need_admin();
+  return (select coalesce(json_agg(json_build_object('email', m.email, 'name', m.name, 'dept', m.dept, 'role', m.role, 'on', a.email is not null, 'otp', exists (select 1 from public.ct_otp o where o.email = m.email and o.confirmed_at is not null)) order by (a.email is null), m.name), '[]'::json)
     from public.members m left join public.ct_access a on a.email = m.email where m.active);
 end $$;
 create or replace function public.ct_admin_set(p_email text, p_on boolean) returns void
 language plpgsql security definer set search_path = public as $$
 declare m public.members; changed boolean;
 begin
-  if not public.is_admin() then perform public.ct_err('페이지를 찾을 수 없어요.'); end if;
+  perform public.ct_need_admin();
   select * into m from public.members where email = p_email and active;
   if m.email is null then perform public.ct_err('포털 회원을 찾지 못했어요.'); end if;
   if p_on then insert into public.ct_access (email, added_by) values (m.email, public.current_email()) on conflict do nothing;
   else delete from public.ct_access where email = m.email; end if;
   changed := found;
+  if not p_on and m.role <> 'admin' then delete from public.ct_otp where email = m.email; delete from public.ct_unlock where email = m.email; end if;
   if not changed then return; end if;
   update public.services set allowed_emails = '{}' where public.ct_is_url(url);   -- ct_card가 새 목록으로 채움
   perform public.ct_write(null, case when p_on then '접근 권한 추가' else '접근 권한 삭제' end, m.name || ' (' || m.dept || ')');
@@ -351,10 +432,22 @@ end $$;
 
 update public.services set groups = '{}' where public.ct_is_url(url);   -- 먼저 등록해 둔 카드가 있으면 맞춤
 
+-- 휴대폰을 바꾸거나 잃어버린 사람의 OTP를 지움. 다음에 들어올 때 새로 등록함
+create or replace function public.ct_admin_otp_reset(p_email text) returns void
+language plpgsql security definer set search_path = public as $$
+declare m public.members;
+begin
+  perform public.ct_need_admin();
+  select * into m from public.members where email = p_email;
+  delete from public.ct_unlock where email = p_email; delete from public.ct_otp where email = p_email;
+  if not found then perform public.ct_err('등록된 OTP가 없어요.'); end if;
+  perform public.ct_write(null, 'OTP 초기화', coalesce(m.name, p_email));
+end $$;
+
 do $$ declare f record; begin
   for f in select p.oid::regprocedure as sig, p.proname from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname like 'ct\_%' loop
     execute format('revoke all on function %s from public, anon, authenticated', f.sig);
-    if f.proname in ('ct_home','ct_save','ct_delete','ct_check','ct_uncheck','ct_sign','ct_memo','ct_logs','ct_admin_access','ct_admin_set','ct_is_url') then execute format('grant execute on function %s to authenticated', f.sig); end if;
+    if f.proname in ('ct_home','ct_save','ct_delete','ct_check','ct_uncheck','ct_sign','ct_memo','ct_logs','ct_admin_access','ct_admin_set','ct_admin_otp_reset','ct_otp_start','ct_otp_verify','ct_otp_lock','ct_is_url') then execute format('grant execute on function %s to authenticated', f.sig); end if;
   end loop;
 end $$;
 notify pgrst, 'reload schema';

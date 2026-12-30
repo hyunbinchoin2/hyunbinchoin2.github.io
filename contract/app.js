@@ -36,7 +36,11 @@
     document.body.appendChild(t); setTimeout(function () { t.remove(); }, bad ? 6000 : 3500);
   }
   function busy(btn, label) { if (!btn) return function () {}; var h = btn.innerHTML; btn.disabled = true; btn.innerHTML = '<span class="spin" aria-hidden="true"></span>' + esc(label); return function () { btn.disabled = false; btn.innerHTML = h; }; }
+  // OTP 시간이 끝났으면 화면은 그대로 두고 번호만 다시 받은 뒤 이어서 처리(쓰던 내용이 사라지지 않게)
   async function rpc(fn, args) {
+    try { return await call(fn, args); } catch (e) { if (e.code !== 'P0001' || e.message !== 'OTP 확인이 필요해요.') throw e; await askOtp(); return call(fn, args); }
+  }
+  async function call(fn, args) {
     var r = await sb.rpc(fn, args || {});
     if (r.error) { var e = new Error(/fetch/i.test(r.error.message || '') ? '인터넷 연결을 확인하고 다시 해 주세요.' : r.error.message || '처리하지 못했어요.'); e.code = r.error.code; e.status = r.status; throw e; }
     return r.data;
@@ -63,7 +67,7 @@
     var me = H && H.me;
     return '<header class="top"><div class="wrap top-in"><a class="brand" href="../#portal" aria-label="엔투소프트 통합 포털"><img src="' + LOGO + '" alt="N2SOFT"><i aria-hidden="true"></i><span>통합 포털</span></a>' +
       '<nav class="nav" aria-label="주요 메뉴"><a href="../#portal">서비스</a><a href="../#pick">N2 픽</a><a href="../games/"><span><span class="nv-l">미니</span>게임</span></a>' + (me && me.role !== 'member' ? '<a href="../#admin"><span>관리<span class="nv-l"> 콘솔</span></span></a>' : '') + '</nav>' +
-      (me ? '<div class="me"><button class="av" type="button" data-act="menu" id="v-av" aria-expanded="false" aria-controls="v-menu" aria-label="내 계정: ' + esc(me.name) + '">' + esc(me.name.charAt(0)) + '</button><div class="menu" id="v-menu" hidden><div class="m-who"><b>' + esc(me.name) + '</b><span>' + esc(me.email) + '</span><span class="m-tags"><em>' + esc(me.dept) + '</em><em>' + (ROLE[me.role] || '') + '</em></span></div><button class="m-out" type="button" data-act="logout">로그아웃</button></div></div>' : '') +
+      (me ? '<div class="me"><button class="av" type="button" data-act="menu" id="v-av" aria-expanded="false" aria-controls="v-menu" aria-label="내 계정: ' + esc(me.name) + '">' + esc(me.name.charAt(0)) + '</button><div class="menu" id="v-menu" hidden><div class="m-who"><b>' + esc(me.name) + '</b><span>' + esc(me.email) + '</span><span class="m-tags"><em>' + esc(me.dept) + '</em><em>' + (ROLE[me.role] || '') + '</em></span></div>' + (H && !H.otp ? '<button class="m-lock" type="button" data-act="lock">이 페이지 잠그기</button>' : '') + '<button class="m-out" type="button" data-act="logout">로그아웃</button></div></div>' : '') +
       '</div></header><main id="main" class="cmain">' + body + '</main><footer class="foot"><div class="wrap">© N2SOFT</div></footer>';
   }
   function page(cur, body) {
@@ -89,24 +93,62 @@
     if (back && document.contains(back)) back.focus(); back = null;
   }
 
+  /* ───── OTP ───── */
+  function otpForm(id) { return '<form class="otp-f" id="' + id + '" novalidate><label for="' + id + '-c">인증 앱에 보이는 6자리 번호</label><input class="in" id="' + id + '-c" inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="000000"><p class="err" role="alert" hidden></p><button class="btn btn-p btn-lg" type="submit">확인</button></form>'; }
+  function bindOtp(id, done, quiet) {
+    var f = $('#' + id), i = $('input', f), er = $('.err', f), going = false;
+    async function go() {
+      if (going) return; going = true; er.hidden = true; var end = busy($('[type=submit]', f), '확인하는 중'), r;
+      try { r = await call('ct_otp_verify', { p_code: i.value }); } catch (e) { r = { ok: false, message: e.message }; }
+      going = false; end(); if (r.ok) return done(); er.textContent = r.message; er.hidden = false; i.value = ''; i.focus();
+    }
+    f.addEventListener('submit', function (e) { e.preventDefault(); e.stopPropagation(); go(); });
+    i.addEventListener('input', function () { i.value = i.value.replace(/\D/g, '').slice(0, 6); if (i.value.length === 6) go(); }); if (!quiet) i.focus();
+  }
+  var asking = null;
+  function askOtp() {
+    if (asking) return asking;
+    asking = new Promise(function (ok) {
+      var back = document.activeElement, d = document.createElement('div'); d.className = 'otp-ov'; d.innerHTML = '<div class="otp-c" role="dialog" aria-modal="true" aria-labelledby="ov-h"><h2 id="ov-h">OTP를 다시 확인해 주세요</h2><p>확인한 지 8시간이 지났어요. 쓰던 내용은 그대로 있어요.</p>' + otpForm('ov') + '</div>'; document.body.appendChild(d);
+      d.addEventListener('keydown', function (e) { e.stopPropagation(); if (e.key === 'Tab') { var i = $('input', d), b = $('button', d); e.preventDefault(); (document.activeElement === i ? b : i).focus(); } });
+      bindOtp('ov', function () { d.remove(); asking = null; if (back && back.focus) back.focus(); ok(); });
+    });
+    return asking;
+  }
+  async function viewOtp() {
+    var done = async function () { await refresh(); route(); };
+    if (H.otp === 'code') { app.innerHTML = shell('<div class="wrap"><div class="ct-otp"><h1>OTP 확인</h1><p>한 번 확인하면 8시간 동안 열려요.</p>' + otpForm('ot') + '<p class="hint">휴대폰을 바꿨거나 앱을 지웠다면 다른 포털 관리자에게 OTP 초기화를 부탁해 주세요.</p></div></div>'); return bindOtp('ot', done); }
+    app.innerHTML = shell('<div class="wrap"><div class="ct-otp"><h1>OTP 등록</h1><p>이 페이지는 로그인한 뒤 휴대폰 인증 앱의 번호까지 확인해야 열려요. 처음 한 번만 등록하면 돼요.</p><div id="ot-b"><p class="hint">불러오는 중…</p></div></div></div>');
+    var r; try { r = await call('ct_otp_start'); } catch (e) { $('#ot-b').innerHTML = '<p class="err">' + esc(e.message) + '</p>'; return; }
+    var uri = 'otpauth://totp/' + encodeURIComponent('N2SOFT:' + r.account) + '?secret=' + r.secret + '&issuer=N2SOFT', q = window.qrcode(0, 'M'); q.addData(uri); q.make();
+    $('#ot-b').innerHTML = '<ol class="otp-s"><li><b>휴대폰에 인증 앱을 설치하세요</b><p>Google Authenticator나 Microsoft Authenticator면 돼요. 이미 있으면 그대로 쓰세요.</p></li><li><b>앱에서 + 를 누르고 QR 코드를 찍으세요</b><div class="otp-q">' + q.createSvgTag({ cellSize: 4, margin: 16, scalable: true, alt: 'OTP 등록 QR 코드' }) + '</div><p>지금 휴대폰으로 보고 있다면 <a href="' + esc(uri) + '">인증 앱에서 열기</a>를 누르거나, 아래 키를 앱에 직접 넣으세요.</p><p class="otp-k"><code>' + r.secret.replace(/(.{4})(?=.)/g, '$1 ') + '</code><button type="button" class="btn btn-o btn-sm" data-act="otpCopy" data-v="' + r.secret + '">키 복사</button></p></li><li><b>앱에 나온 번호를 넣으세요</b>' + otpForm('ot') + '</li></ol><p class="hint">QR 코드와 키는 비밀번호와 같아요. 캡처하거나 다른 사람에게 보내지 마세요.</p>';
+    bindOtp('ot', function () { toast('OTP를 등록했어요.'); done(); }, true);
+  }
+
   /* ───── 회차 상태 ───── */
   // lateInv 계산서 늦음, soonInv 30일 안 계산서, latePay 돈 늦음, waitPay 돈 기다림, plan 예정, done 완료
+  // 기준일: 비우면 오늘. 지난 날이면 그날까지 발행·입금된 것만 처리된 것으로 봄(체크한 시각이 아니라 넣은 날짜로 판단). 앞날이면 지금 상태 그대로 그날이 됐을 때
+  function base0() { return F.day || H.today; }
+  function seen(d) { return d && d <= base0() ? d : null; }
   function stat(i) {
-    var t = H.today;
-    if (i.invoice_on && i.paid_on) return { k: 'done', d: i.paid_on, n: 0 };
-    if (!i.invoice_on) { var n = diff(t, i.due); return { k: n < 0 ? 'lateInv' : n <= 30 ? 'soonInv' : 'plan', d: i.due, n: n }; }
-    var p = add(i.invoice_on, i.pay_days), m = diff(t, p); return { k: m < 0 ? 'latePay' : 'waitPay', d: p, n: m };
+    var t = base0(), v = seen(i.invoice_on), q = seen(i.paid_on);
+    if (v && q) return { k: 'done', d: q > v ? q : v, n: 0 };
+    if (!v) { var n = diff(t, i.due); return { k: n < 0 ? 'lateInv' : n <= 30 ? 'soonInv' : 'plan', d: i.due, n: n }; }
+    var p = add(v, i.pay_days), m = diff(t, p); return { k: m < 0 ? 'latePay' : 'waitPay', d: p, n: m };
   }
   function stText(c, i, s) {
-    var inv = c.kind === 'sale' ? '발행' : '수취', pay = c.kind === 'sale' ? '입금' : '지급', day = s.n < 0 ? -s.n + '일 지남' : s.n === 0 ? '오늘' : s.n + '일 남음';
-    return { lateInv: [inv + ' 지연', day], soonInv: [s.n === 0 ? '오늘 ' + inv : inv + ' 예정', day], plan: ['예정', day], latePay: [pay + ' 지연', day], waitPay: [pay + ' 대기', day], done: ['완료', ''] }[s.k];
+    var inv = c.kind === 'sale' ? '발행' : '수취', pay = c.kind === 'sale' ? '입금' : '지급', day = s.n < 0 ? -s.n + '일 지남' : s.n === 0 ? (F.day ? '당일' : '오늘') : s.n + '일 남음';
+    return { lateInv: [inv + ' 지연', day], soonInv: [s.n === 0 ? (F.day ? '당일 ' : '오늘 ') + inv : inv + ' 예정', day], plan: ['예정', day], latePay: [pay + ' 지연', day], waitPay: [pay + ' 대기', day], done: ['완료', ''] }[s.k];
   }
   // 세금계산서 발급 기한: 공급한 달의 다음 달 10일(매출, 발행 예정일이 지난 것만 안내)
-  function legal(c, i, s) { if (c.kind !== 'sale' || s.k !== 'lateInv') return ''; var l = addMonth(monthOf(i.due), 1) + '-10', n = diff(H.today, l); return n < 0 ? '발급 기한 ' + md(l) + ' 지남' : '발급 기한 ' + md(l) + (n === 0 ? ' (오늘)' : ' (' + n + '일 남음)'); }
+  function legal(c, i, s) { if (c.kind !== 'sale' || s.k !== 'lateInv') return ''; var l = addMonth(monthOf(i.due), 1) + '-10', n = diff(base0(), l); return n < 0 ? '발급 기한 ' + md(l) + ' 지남' : '발급 기한 ' + md(l) + (n === 0 ? ' (당일)' : ' (' + n + '일 남음)'); }
   function all() { var r = []; H.contracts.forEach(function (c) { c.items.forEach(function (i) { r.push({ c: c, i: i, s: stat(i) }); }); }); return r; }
   function money(s, v) { return '<span class="amt"><b>' + won(s + v) + '</b><small>공급가액 ' + num(s) + '<br>VAT ' + num(v) + '</small></span>'; }
+  // 기준일에는 아직 안 했고 그 뒤에 한 것
+  function later(w, on) { return '<span class="ck lt"><b><i aria-hidden="true"></i>' + w + '</b><small>' + dot(on).slice(2) + '에 했어요</small></span>'; }
   function chk(c, i, what) {
     var on = what === 'invoice' ? i.invoice_on : i.paid_on, by = what === 'invoice' ? i.invoice_by : i.paid_by, w = word(c.kind, what);
+    if (on && !seen(on)) return later(w, on);
     return on ? '<button type="button" class="ck on" data-act="un" data-id="' + i.id + '" data-w="' + what + '" aria-label="' + w + ' 체크됨, ' + md(on) + ', ' + esc(who(by)) + '. 눌러서 취소"><b><i aria-hidden="true">✓</i>' + w + '</b><small>' + dot(on).slice(2) + ' ' + esc(who(by)) + '</small></button>'
       : '<button type="button" class="ck" data-act="ck" data-id="' + i.id + '" data-w="' + what + '"><b><i aria-hidden="true"></i>' + w + '</b></button>';
   }
@@ -115,26 +157,37 @@
   /* ───── 계약서 날인 ───── */
   // our 우리, their 상대방. 순서와 상관없이 둘 다 되면 완료
   function sideWord(s) { return s === 'our' ? '우리 날인' : '상대방 날인'; }
-  function signed(c) { return !!(c.our_on && c.their_on); }
-  function signText(c) { return signed(c) ? '완료' : c.our_on ? '상대방 날인 대기' : c.their_on ? '우리 날인 필요' : '날인 전'; }
+  function signed(c) { return !!(seen(c.our_on) && seen(c.their_on)); }
+  function signText(c) { return signed(c) ? '완료' : seen(c.our_on) ? '상대방 날인 대기' : seen(c.their_on) ? '우리 날인 필요' : '날인 전'; }
   function signChk(c, s) {
     var on = c[s + '_on'], by = who(c[s + '_by']), w = sideWord(s);
+    if (on && !seen(on)) return later(w, on);
     return on ? '<button type="button" class="ck on" data-act="unsign" data-id="' + c.id + '" data-s="' + s + '" aria-label="' + w + ' 체크됨, ' + md(on) + ', ' + esc(by) + '. 눌러서 취소"><b><i aria-hidden="true">✓</i>' + w + '</b><small>' + dot(on).slice(2) + ' ' + esc(by) + '</small></button>'
       : '<button type="button" class="ck" data-act="sign" data-id="' + c.id + '" data-s="' + s + '"><b><i aria-hidden="true"></i>' + w + '</b></button>';
   }
 
   /* ───── 챙길 것 ───── */
-  var F = { kind: '', st: 'todo', q: '', mgr: '', sign: false };
+  var F = { kind: '', st: 'todo', q: '', mgr: '', sign: false, day: '' };
   var ST = [['lateInv', '계산서 지연'], ['latePay', '입금·지급 지연'], ['soonInv', '30일 안 계산서'], ['waitPay', '입금·지급 대기']];
   function base() {
     var q = F.q.trim().toLowerCase();
     return all().filter(function (x) { return (!F.kind || x.c.kind === F.kind) && (!F.mgr || (F.mgr === '-' ? !x.c.manager : x.c.manager === F.mgr)) && (!q || (x.c.partner + ' ' + x.c.name + ' ' + x.i.label + ' ' + x.i.memo).toLowerCase().indexOf(q) >= 0); });
   }
   function filterBar(id) {
-    return '<div class="c-filter"><div class="seg" role="group" aria-label="매출·매입">' + [['', '전체'], ['sale', '매출'], ['buy', '매입']].map(function (k) { return '<button type="button" data-act="kind" data-v="' + k[0] + '" aria-pressed="' + (F.kind === k[0]) + '">' + k[1] + '</button>'; }).join('') + '</div>' +
+    return dayBar() + '<div class="c-filter"><div class="seg" role="group" aria-label="매출·매입">' + [['', '전체'], ['sale', '매출'], ['buy', '매입']].map(function (k) { return '<button type="button" data-act="kind" data-v="' + k[0] + '" aria-pressed="' + (F.kind === k[0]) + '">' + k[1] + '</button>'; }).join('') + '</div>' +
       '<label class="sr" for="f-mgr">담당자</label><select class="in" id="f-mgr">' + opt([['', '담당자 전체'], ['-', '담당자 없음']].concat(H.people.map(function (p) { return [p.email, p.name]; })), F.mgr) + '</select><label class="sr" for="f-q">거래처·계약명 찾기</label><input class="in" id="f-q" type="search" placeholder="거래처·계약명 찾기" value="' + esc(F.q) + '"><span class="grow"></span><button class="btn btn-o btn-sm" type="button" data-act="csv" data-v="' + id + '">엑셀로 내려받기</button></div>';
   }
-  function bindFilter(draw) { var q = $('#f-q'), m = $('#f-mgr'); q.oninput = function () { F.q = q.value; draw(); }; m.onchange = function () { F.mgr = m.value; draw(); }; }
+  function dayBar() {
+    var on = !!F.day;
+    return '<div class="c-day"><label for="f-day">기준일</label><button type="button" class="dn" data-act="dayGo" data-v="-1" aria-label="하루 전">‹</button><input class="in" type="date" id="f-day" min="2000-01-01" max="2099-12-31" value="' + base0() + '"><button type="button" class="dn" data-act="dayGo" data-v="1" aria-label="하루 뒤">›</button><button type="button" class="tg" data-act="dayEnd">지난달 말</button><button type="button" class="tg" data-act="dayNow"' + (on ? '' : ' hidden') + '>오늘로</button></div><div id="f-note" role="status">' + dayNote() + '</div>';
+  }
+  function dayNote() {
+    if (!F.day) return ''; var past = F.day < H.today;
+    return '<p class="c-asof"><b>' + ymdw(F.day) + ' 기준</b>이에요. ' + (past ? '그날까지 발행되고 입금된 것만 처리된 것으로 봐요.' : '지금 상태에서 더 체크하지 않고 그날이 됐을 때예요.') + '</p>';
+  }
+  var redraw = null;
+  function setDay(d) { if (!d || d < '2000-01-01' || d > '2099-12-31') return; F.day = d === H.today ? '' : d; var i = $('#f-day'); if (i && i.value !== base0()) i.value = base0(); var b = $('[data-act=dayNow]'); if (b) b.hidden = !F.day; if ($('#f-note')) $('#f-note').innerHTML = dayNote(); if (redraw) redraw(); }
+  function bindFilter(draw) { redraw = draw; $('#f-day').onchange = function () { setDay(this.value); }; var q = $('#f-q'), m = $('#f-mgr'); q.oninput = function () { F.q = q.value; draw(); }; m.onchange = function () { F.mgr = m.value; draw(); }; }
   function viewTodo() {
     page('todo', '<h1 class="sr">챙길 것</h1>' + filterBar('todo') + '<div id="t-box"></div>'); bindFilter(todoBox); todoBox();
   }
@@ -150,7 +203,7 @@
       return '<button type="button" class="tile2' + (/^late/.test(s[0]) && L.length ? ' red' : '') + '" data-act="st" data-v="' + s[0] + '" aria-pressed="' + (F.st === s[0]) + '"><span>' + s[1] + '</span><b>' + L.length + '건</b><small>' + (L.length ? [a ? '매출 ' + won(a) : '', b ? '매입 ' + won(b) : ''].filter(Boolean).join('<br>') : '없어요') + '</small></button>'; }).join('') + '</div>' +
       '<div class="c-more" role="group" aria-label="보기">' + [['todo', '챙길 것만'], ['plan', '예정'], ['done', '완료'], ['all', '모두']].map(function (s) { var n = s[0] === 'all' ? r.length : s[0] === 'todo' ? r.filter(function (x) { return x.s.k !== 'done' && x.s.k !== 'plan'; }).length : sum(s[0]).length; return '<button type="button" class="tg" data-act="st" data-v="' + s[0] + '" aria-pressed="' + (F.st === s[0]) + '">' + s[1] + ' ' + n + '</button>'; }).join('') + '</div>' +
       (function () { var n = H.contracts.filter(function (c) { return !signed(c); }).length; return n ? '<p class="c-sign">계약서 날인이 끝나지 않은 계약이 <b>' + n + '건</b> 있어요. <button type="button" class="mb" data-act="signList">보기</button></p>' : ''; })() +
-      (!H.contracts.length ? '<div class="c-empty"><h2>첫 계약을 등록해 주세요</h2><p>계약금·중도금·잔금을 넣으면 발행할 때와 입금 기한을 알려 드려요.</p><a class="btn btn-p" href="#new">계약 등록</a></div>' : rows.length ? itemTable(rows, true) : '<p class="c-none">' + (F.st === 'todo' && !F.q && !F.kind && !F.mgr ? '지금 챙길 것이 없어요.' : '조건에 맞는 것이 없어요.') + '</p>');
+      (!H.contracts.length ? '<div class="c-empty"><h2>첫 계약을 등록해 주세요</h2><p>계약금·중도금·잔금을 넣으면 발행할 때와 입금 기한을 알려 드려요.</p><a class="btn btn-p" href="#new">계약 등록</a></div>' : rows.length ? itemTable(rows, true) : '<p class="c-none">' + (F.st === 'todo' && !F.q && !F.kind && !F.mgr ? (F.day ? '이날 기준으로 챙길 것이 없어요.' : '지금 챙길 것이 없어요.') : '조건에 맞는 것이 없어요.') + '</p>');
   }
   function itemTable(rows, full) {
     return '<ul class="its' + (full ? '' : ' one') + '">' + rows.map(function (x) {
@@ -166,7 +219,7 @@
     return H.contracts.filter(function (c) { return (!F.sign || !signed(c)) && (!F.kind || c.kind === F.kind) && (!F.mgr || (F.mgr === '-' ? !c.manager : c.manager === F.mgr)) && (!q || (c.partner + ' ' + c.name).toLowerCase().indexOf(q) >= 0); });
   }
   function viewList() { page('list', '<h1 class="sr">계약</h1>' + filterBar('list') + '<div id="l-box"></div>'); bindFilter(listBox); listBox(); }
-  function prog(c, k) { var n = c.items.filter(function (i) { return i[k]; }).length; return n + '/' + c.items.length; }
+  function prog(c, k) { var n = c.items.filter(function (i) { return seen(i[k]); }).length; return n + '/' + c.items.length; }
   function listBox() {
     var L = listRows();
     $('#l-box').innerHTML = '<div class="c-more"><button type="button" class="tg" data-act="signOnly" aria-pressed="' + F.sign + '">계약서 날인이 안 끝난 것만</button></div>' + (L.length ? '<table class="tb"><thead><tr><th>계약</th><th>기간</th><th class="r">공급가액</th><th class="r">VAT</th><th class="r">VAT 포함</th><th>계약서</th><th>진행</th><th>담당자</th></tr></thead><tbody>' + L.map(function (c) {
@@ -181,7 +234,7 @@
   function viewOne(id) {
     var c = byId(id); if (!c) return gone();
     var diffSum = c.supply - c.items.reduce(function (n, i) { return n + i.supply; }, 0);
-    page('list', '<div class="o-h"><div><p>' + kindTag(c) + ' ' + esc(c.partner) + '</p><h1>' + esc(c.name) + '</h1></div><div class="o-b"><button class="btn btn-t" type="button" data-act="del" data-id="' + c.id + '">삭제</button><a class="btn btn-o" href="#edit/' + c.id + '">고치기</a></div></div>' +
+    page('list', (F.day ? '<div class="c-asof one">' + dayNote() + '<button type="button" class="tg" data-act="dayNow">오늘로</button></div>' : '') + '<div class="o-h"><div><p>' + kindTag(c) + ' ' + esc(c.partner) + '</p><h1>' + esc(c.name) + '</h1></div><div class="o-b"><button class="btn btn-t" type="button" data-act="del" data-id="' + c.id + '">삭제</button><a class="btn btn-o" href="#edit/' + c.id + '">고치기</a></div></div>' +
       '<dl class="sum"><div><dt>공급가액 (VAT 별도)</dt><dd>' + won(c.supply) + '</dd></div><div><dt>VAT' + (c.no_vat ? ' (없음)' : '') + '</dt><dd>' + won(c.vat) + '</dd></div><div><dt>VAT 포함</dt><dd><b>' + won(c.supply + c.vat) + '</b></dd></div><div><dt>기간</dt><dd class="s">' + dot(c.start) + ' ~ ' + dot(c.end) + '</dd></div><div><dt>담당자</dt><dd class="s">' + (esc(who(c.manager)) || '없음 (모두에게 알림)') + '</dd></div></dl>' +
       (c.memo ? '<p class="o-m">' + text(c.memo) + '</p>' : '') + (diffSum ? '<p class="c-warn">회차를 모두 더하면 계약 금액보다 ' + won(Math.abs(diffSum)) + (diffSum > 0 ? ' 적어요.' : ' 많아요.') + '</p>' : '') +
       '<h2>계약서 <span class="n">' + signText(c) + '</span></h2><p class="hint">누가 먼저 찍든 상관없이, 날인이 된 쪽을 체크해 주세요.</p><div class="it-c sg">' + signChk(c, 'our') + signChk(c, 'their') + '</div>' +
@@ -282,24 +335,24 @@
   /* ───── 접근 권한 ───── */
   var AC = [];
   async function viewAccess() {
-    page('access', '<h1 class="c-h1">접근 권한</h1><p class="hint">여기에서 켠 사람만 계약 내용을 보고 체크할 수 있어요. 켜지 않은 직원이 주소를 알고 들어와도 \'페이지를 찾을 수 없어요\'로 보여요. 포털 관리자도 본인을 켜야 내용이 보여요. 켜고 끈 기록은 이력에 남아요.</p>' +
+    page('access', '<h1 class="c-h1">접근 권한</h1><p class="hint">여기에서 켠 사람만 계약 내용을 보고 체크할 수 있어요. 켜지 않은 직원이 주소를 알고 들어와도 \'페이지를 찾을 수 없어요\'로 보여요. 포털 관리자도 본인을 켜야 내용이 보여요. 켜고 끈 기록은 이력에 남아요.</p><p class="hint">휴대폰을 바꾸거나 잃어버린 사람은 <b>OTP 초기화</b>를 눌러 주세요. 다음에 들어올 때 새로 등록해요.</p>' +
       (H.allowed ? '<div class="a-mail"><p><b>알림 메일</b><br>평일 오전 8시 30분에 늦어진 건과 곧 챙길 건을 담당자에게 보내요.</p><button class="btn btn-o btn-sm" type="button" data-act="test">나에게 시험 메일 보내기</button></div>' : '') + '<label class="sr" for="a-q">직원 찾기</label><input class="in" id="a-q" type="search" placeholder="이름·부서로 찾기"><div id="a-box"><p class="hint">불러오는 중…</p></div>');
     try { AC = await rpc('ct_admin_access'); } catch (e) { $('#a-box').innerHTML = '<p class="err">' + esc(e.message) + '</p>'; return; }
     $('#a-q').oninput = accBox; accBox();
   }
   function accBox() {
     var q = $('#a-q').value.trim().toLowerCase(), f = function (on) { return AC.filter(function (m) { return m.on === on && (!q || (m.name + ' ' + m.dept + ' ' + m.email).toLowerCase().indexOf(q) >= 0); }); };
-    var h = function (t, L) { return '<h2>' + t + ' <span class="n">' + L.length + '명</span></h2>' + (L.length ? '<ul class="ac">' + L.map(function (m) { return '<li><div><b>' + esc(m.name) + (m.email === H.me.email ? ' (나)' : '') + '</b><span>' + esc(m.dept) + (m.role === 'admin' ? ' · 포털 관리자' : '') + '</span></div><button type="button" class="btn ' + (m.on ? 'btn-t' : 'btn-o') + ' btn-sm" data-act="acc" data-e="' + esc(m.email) + '" data-v="' + (m.on ? '' : 1) + '">' + (m.on ? '권한 빼기' : '권한 주기') + '</button></li>'; }).join('') + '</ul>' : '<p class="hint">없어요.</p>'); };
+    var h = function (t, L) { return '<h2>' + t + ' <span class="n">' + L.length + '명</span></h2>' + (L.length ? '<ul class="ac">' + L.map(function (m) { return '<li><div><b>' + esc(m.name) + (m.email === H.me.email ? ' (나)' : '') + '</b><span>' + esc(m.dept) + (m.role === 'admin' ? ' · 포털 관리자' : '') + (m.otp ? ' · OTP 등록됨' : m.on ? ' · OTP 등록 전' : '') + '</span></div><span class="ac-b">' + (m.otp ? '<button type="button" class="btn btn-t btn-sm" data-act="otpReset" data-e="' + esc(m.email) + '">OTP 초기화</button>' : '') + '<button type="button" class="btn ' + (m.on ? 'btn-t' : 'btn-o') + ' btn-sm" data-act="acc" data-e="' + esc(m.email) + '" data-v="' + (m.on ? '' : 1) + '">' + (m.on ? '권한 빼기' : '권한 주기') + '</button></span></li>'; }).join('') + '</ul>' : '<p class="hint">없어요.</p>'); };
     $('#a-box').innerHTML = h('볼 수 있는 사람', f(true)) + h('볼 수 없는 사람', f(false));
   }
 
   /* ───── 엑셀(CSV) ───── */
   function csv(v) {
     var rows = v === 'list' ? [] : todoRows(base()); if (v === 'list') listRows().forEach(function (c) { c.items.forEach(function (i) { rows.push({ c: c, i: i, s: stat(i) }); }); });
-    var out = [['구분', '거래처', '계약명', '계약 시작일', '계약 종료일', '계약 공급가액', '담당자', '계약서', '우리 날인일', '상대방 날인일', '회차', '발행 예정일', '비율(%)', '공급가액', 'VAT', 'VAT 포함', '상태', '계산서 날짜', '계산서 체크한 사람', '입금·지급 기한', '입금·지급 날짜', '입금·지급 체크한 사람', '메모']];
-    rows.forEach(function (x) { var c = x.c, i = x.i; out.push([c.kind === 'sale' ? '매출' : '매입', c.partner, c.name, c.start, c.end, c.supply, who(c.manager), signText(c), c.our_on, c.their_on, i.label, i.due, Math.round(i.supply / c.supply * 1e4) / 100, i.supply, i.vat, i.supply + i.vat, stText(c, i, x.s)[0], i.invoice_on, who(i.invoice_by), i.invoice_on ? add(i.invoice_on, i.pay_days) : '', i.paid_on, who(i.paid_by), i.memo]); });
+    var out = [['구분', '거래처', '계약명', '계약 시작일', '계약 종료일', '계약 공급가액', '담당자', '계약서', '우리 날인일', '상대방 날인일', '회차', '발행 예정일', '비율(%)', '공급가액', 'VAT', 'VAT 포함', '상태(' + base0() + ' 기준)', '계산서 날짜', '계산서 체크한 사람', '입금·지급 기한', '입금·지급 날짜', '입금·지급 체크한 사람', '메모']];
+    rows.forEach(function (x) { var c = x.c, i = x.i; out.push([c.kind === 'sale' ? '매출' : '매입', c.partner, c.name, c.start, c.end, c.supply, who(c.manager), signText(c), seen(c.our_on), seen(c.their_on), i.label, i.due, Math.round(i.supply / c.supply * 1e4) / 100, i.supply, i.vat, i.supply + i.vat, stText(c, i, x.s)[0], seen(i.invoice_on), seen(i.invoice_on) ? who(i.invoice_by) : '', seen(i.invoice_on) ? add(i.invoice_on, i.pay_days) : '', seen(i.paid_on), seen(i.paid_on) ? who(i.paid_by) : '', i.memo]); });
     var t = '\ufeff' + out.map(function (r) { return r.map(function (v) { v = String(v == null ? '' : v); if (/^[=+\-@\t]/.test(v)) v = "'" + v; return /[",\n\r]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; }).join(','); }).join('\r\n');
-    var a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([t], { type: 'text/csv;charset=utf-8' })); a.download = '계약 계산서 현황 ' + H.today + '.csv'; document.body.appendChild(a); a.click(); setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 500);
+    var a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([t], { type: 'text/csv;charset=utf-8' })); a.download = '계약 계산서 현황 ' + base0() + '.csv'; document.body.appendChild(a); a.click(); setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 500);
   }
 
   /* ───── 동작 ───── */
@@ -312,12 +365,13 @@
   var ERR = '<p class="err" id="d-err" role="alert" hidden></p>';
   Object.assign(acts, {
     menu: function () { var m = $('#v-menu'); m.hidden = !m.hidden; $('#v-av').setAttribute('aria-expanded', String(!m.hidden)); }, logout: async function () { try { await sb.auth.signOut(); } catch (e) {} location.href = '../'; }, close: function () { closeDrawer(); },
+    dayGo: function (el) { setDay(add(base0(), +el.dataset.v)); }, dayEnd: function () { setDay(add(monthOf(base0()) + '-01', -1)); }, dayNow: function () { F.day = ''; route(true); },
     kind: function (el) { F.kind = el.dataset.v; route(true); var b = $('[data-act=kind][data-v="' + F.kind + '"]'); if (b) b.focus(); }, st: function (el) { var v = el.dataset.v; F.st = F.st === v ? 'todo' : v; todoBox(); var b = $('[data-act=st][data-v="' + v + '"]'); if (b) b.focus(); }, csv: function (el) { csv(el.dataset.v); },
-    ck: function (el) { var x = find(el.dataset.id), w = el.dataset.w; drawer(word(x.c.kind, w) + ' 체크', sumLine(x) + '<div class="field"><label for="d-on">' + (w === 'invoice' ? '계산서 날짜' : word(x.c.kind, w) + '된 날짜') + '</label><input class="in" type="date" id="d-on" max="' + H.today + '" value="' + H.today + '"></div>' + (w === 'invoice' ? '<p class="hint">이 날짜부터 ' + x.i.pay_days + '일 안에 ' + word(x.c.kind, 'paid') + '되지 않으면 지연으로 알려요.</p>' : '') + ERR, '<button class="btn btn-t" type="button" data-act="close">닫기</button><button class="btn btn-p" type="button" data-act="ckGo" data-id="' + x.i.id + '" data-w="' + w + '">체크하기</button>'); $('[data-act=ckGo]').focus(); },
+    ck: function (el) { var x = find(el.dataset.id), w = el.dataset.w; drawer(word(x.c.kind, w) + ' 체크', sumLine(x) + '<div class="field"><label for="d-on">' + (w === 'invoice' ? '계산서 날짜' : word(x.c.kind, w) + '된 날짜') + '</label><input class="in" type="date" id="d-on" max="' + H.today + '" value="' + (F.day && F.day < H.today ? F.day : H.today) + '"></div>' + (w === 'invoice' ? '<p class="hint">이 날짜부터 ' + x.i.pay_days + '일 안에 ' + word(x.c.kind, 'paid') + '되지 않으면 지연으로 알려요.</p>' : '') + ERR, '<button class="btn btn-t" type="button" data-act="close">닫기</button><button class="btn btn-p" type="button" data-act="ckGo" data-id="' + x.i.id + '" data-w="' + w + '">체크하기</button>'); $('[data-act=ckGo]').focus(); },
     ckGo: function (el) { var x = find(el.dataset.id), w = el.dataset.w; return doing(el, '저장하는 중', 'ct_check', { p_item: x.i.id, p_what: w, p_on: $('#d-on').value || null }, word(x.c.kind, w) + ' 체크를 저장했어요.'); },
     un: function (el) { var x = find(el.dataset.id), w = el.dataset.w, on = w === 'invoice' ? x.i.invoice_on : x.i.paid_on, by = w === 'invoice' ? x.i.invoice_by : x.i.paid_by; drawer(word(x.c.kind, w) + ' 체크 취소', sumLine(x) + '<p>' + mdw(on) + ' 날짜로 ' + esc(who(by)) + '님이 체크했어요.</p><div class="field"><label for="d-why">취소하는 이유</label><textarea class="in" id="d-why" rows="3" maxlength="500" placeholder="예: 다른 계약과 착각했어요" autofocus></textarea></div><p class="hint">이유와 함께 이력에 남아요.</p>' + ERR, '<button class="btn btn-t" type="button" data-act="close">닫기</button><button class="btn btn-danger" type="button" data-act="unGo" data-id="' + x.i.id + '" data-w="' + w + '">체크 취소하기</button>'); },
     unGo: function (el) { return doing(el, '취소하는 중', 'ct_uncheck', { p_item: el.dataset.id, p_what: el.dataset.w, p_reason: $('#d-why').value }, '체크를 취소했어요.'); },
-    sign: function (el) { var c = byId(el.dataset.id), s = el.dataset.s; drawer('계약서 ' + sideWord(s) + ' 체크', '<p class="dr-c">' + kindTag(c) + ' <b>' + esc(c.partner) + '</b> ' + esc(c.name) + '</p><div class="field"><label for="d-on">날인한 날짜</label><input class="in" type="date" id="d-on" max="' + H.today + '" value="' + H.today + '"></div>' + (s === 'their' ? '<p class="hint">날인된 계약서를 받은 날짜로 넣어도 돼요.</p>' : '') + ERR, '<button class="btn btn-t" type="button" data-act="close">닫기</button><button class="btn btn-p" type="button" data-act="signGo" data-id="' + c.id + '" data-s="' + s + '">체크하기</button>'); $('[data-act=signGo]').focus(); },
+    sign: function (el) { var c = byId(el.dataset.id), s = el.dataset.s; drawer('계약서 ' + sideWord(s) + ' 체크', '<p class="dr-c">' + kindTag(c) + ' <b>' + esc(c.partner) + '</b> ' + esc(c.name) + '</p><div class="field"><label for="d-on">날인한 날짜</label><input class="in" type="date" id="d-on" max="' + H.today + '" value="' + (F.day && F.day < H.today ? F.day : H.today) + '"></div>' + (s === 'their' ? '<p class="hint">날인된 계약서를 받은 날짜로 넣어도 돼요.</p>' : '') + ERR, '<button class="btn btn-t" type="button" data-act="close">닫기</button><button class="btn btn-p" type="button" data-act="signGo" data-id="' + c.id + '" data-s="' + s + '">체크하기</button>'); $('[data-act=signGo]').focus(); },
     signGo: function (el) { if (!$('#d-on').value) { $('#d-err').textContent = '날짜를 골라 주세요.'; $('#d-err').hidden = false; return; } return doing(el, '저장하는 중', 'ct_sign', { p_contract: el.dataset.id, p_side: el.dataset.s, p_on: $('#d-on').value }, sideWord(el.dataset.s) + ' 체크를 저장했어요.'); },
     unsign: function (el) { var c = byId(el.dataset.id), s = el.dataset.s; drawer(sideWord(s) + ' 체크 취소', '<p class="dr-c">' + kindTag(c) + ' <b>' + esc(c.partner) + '</b> ' + esc(c.name) + '</p><p>' + mdw(c[s + '_on']) + ' 날짜로 ' + esc(who(c[s + '_by'])) + '님이 체크했어요.</p><div class="field"><label for="d-why">취소하는 이유</label><textarea class="in" id="d-why" rows="3" maxlength="500" autofocus></textarea></div><p class="hint">이유와 함께 이력에 남아요.</p>' + ERR, '<button class="btn btn-t" type="button" data-act="close">닫기</button><button class="btn btn-danger" type="button" data-act="unsignGo" data-id="' + c.id + '" data-s="' + s + '">체크 취소하기</button>'); },
     unsignGo: function (el) { return doing(el, '취소하는 중', 'ct_sign', { p_contract: el.dataset.id, p_side: el.dataset.s, p_on: null, p_reason: $('#d-why').value }, '체크를 취소했어요.'); },
@@ -342,6 +396,9 @@
       E.items = keep.concat(L); calc(); dirty = true; formItems();
     },
     acc: async function (el) { var m = AC.filter(function (x) { return x.email === el.dataset.e; })[0], on = !!el.dataset.v; if (!on && !confirm(m.name + '님의 권한을 뺄까요? 바로 볼 수 없게 돼요.')) return; var done = busy(el, '바꾸는 중'); try { await rpc('ct_admin_set', { p_email: m.email, p_on: on }); } catch (e) { done(); return toast(e.message, true); } m.on = on; toast(m.name + '님' + (on ? '에게 권한을 줬어요.' : '의 권한을 뺐어요.')); if (m.email === H.me.email) { await refresh(); route(true); } else accBox(); },
+    lock: async function () { if (dirty && !confirm('저장하지 않은 내용이 있어요. 그냥 잠글까요?')) return; dirty = false; try { await call('ct_otp_lock'); } catch (e) { return toast(e.message, true); } await refresh(); route(); },
+    otpCopy: async function (el) { try { await navigator.clipboard.writeText(el.dataset.v); toast('키를 복사했어요. 인증 앱에 붙여 넣으세요.'); } catch (e) { toast('복사하지 못했어요. 키를 직접 넣어 주세요.', true); } },
+    otpReset: async function (el) { var m = AC.filter(function (x) { return x.email === el.dataset.e; })[0]; if (!confirm(m.name + '님의 OTP를 초기화할까요? 다음에 들어올 때 새로 등록해야 해요.' + (m.email === H.me.email ? ' 지금 이 화면도 바로 잠겨요.' : ''))) return; var done = busy(el, '지우는 중'); try { await rpc('ct_admin_otp_reset', { p_email: m.email }); } catch (e) { done(); return toast(e.message, true); } toast(m.name + '님의 OTP를 초기화했어요.'); if (m.email === H.me.email) { await refresh(); route(); } else viewAccess(); },
     test: async function (el) { var done = busy(el, '보내는 중'); try { await mailFn('test'); toast('시험 메일을 보냈어요. 메일함을 확인해 주세요.'); } catch (e) { toast(e.message, true); } done(); }
   });
   document.addEventListener('click', function (e) {
@@ -363,6 +420,8 @@
     if (!H) return;
     if (dirty && location.hash !== lastHash) { if (!confirm('저장하지 않은 내용이 있어요. 그냥 나갈까요?')) { history.replaceState(null, '', lastHash || '#todo'); return; } }
     dirty = false; lastHash = location.hash; closeDrawer(true); var y = window.scrollY, h = location.hash.slice(1).split('/');
+    if (H.otp) { document.title = 'OTP 확인 · 엔투소프트 통합 포털'; viewOtp(); window.scrollTo(0, 0); return; }
+    document.title = '계약·계산서 · 엔투소프트 통합 포털';
     if (!H.allowed) viewAccess(); else if (h[0] === 'access' && H.admin) viewAccess(); else if (h[0] === 'list') viewList(); else if (h[0] === 'log') viewLog(); else if (h[0] === 'c') viewOne(h[1]); else if (h[0] === 'new') viewForm(null); else if (h[0] === 'edit') viewForm(h[1]); else viewTodo();
     window.scrollTo(0, same === true ? y : 0);
   }
@@ -384,7 +443,6 @@
       if (e.status === 401 || /^PGRST30/.test(e.code || '') || /JWT/i.test(e.message)) return toLogin();
       return fatal('불러오지 못했어요', e.message);
     }
-    document.title = '계약·계산서 · 엔투소프트 통합 포털';
     window.addEventListener('hashchange', route); route();
   }
   boot();
