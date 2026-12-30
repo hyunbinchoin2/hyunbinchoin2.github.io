@@ -144,7 +144,7 @@
     return '<ul class="its' + (full ? '' : ' one') + '">' + rows.map(function (x) {
       var c = x.c, i = x.i, s = x.s, t = stText(c, i, s), lg = legal(c, i, s);
       return '<li class="it s-' + s.k + '"><div class="it-s"><b>' + t[0] + '</b><span>' + (s.k === 'done' ? '' : mdw(s.d)) + '</span>' + (t[1] ? '<small>' + t[1] + '</small>' : '') + '</div><div class="it-n">' +
-        (full ? '<a href="#c/' + c.id + '">' + kindTag(c) + ' <b>' + esc(c.partner) + '</b> ' + esc(c.name) + '</a><p>' + esc(i.label) + (c.manager ? ' · 담당 ' + esc(who(c.manager)) : '') + '</p>' : '<b class="lb">' + esc(i.label) + '</b><p>발행일 ' + dot(i.due) + ' · 발행 후 ' + i.pay_days + '일 안에 ' + word(c.kind, 'paid') + '</p>') +
+        (full ? '<a href="#c/' + c.id + '">' + kindTag(c) + ' <b>' + esc(c.partner) + '</b> ' + esc(c.name) + '</a><p>' + esc(i.label) + (c.manager ? ' · 담당 ' + esc(who(c.manager)) : '') + '</p>' : '<b class="lb">' + esc(i.label) + '</b> <span class="mu">' + Math.round(i.supply / c.supply * 1e4) / 100 + '%</span><p>발행일 ' + dot(i.due) + ' · 발행 후 ' + i.pay_days + '일 안에 ' + word(c.kind, 'paid') + '</p>') +
         (lg ? '<p class="lg">' + lg + '</p>' : '') + (i.memo ? '<p class="mm">' + text(i.memo) + '</p>' : '') + '<button type="button" class="mb" data-act="memo" data-id="' + i.id + '">' + (i.memo ? '메모 고치기' : '메모 쓰기') + '</button></div>' + money(i.supply, i.vat) + '<div class="it-c">' + chk(c, i, 'invoice') + chk(c, i, 'paid') + '</div></li>'; }).join('') + '</ul>';
   }
 
@@ -191,7 +191,18 @@
 
   /* ───── 등록·고치기 ───── */
   var E = null, uid = 0;
-  function row(o) { return Object.assign({ u: ++uid, id: '', label: '', basis: 'date', due: '', supply: 0, pay_days: 30, lock: false }, o); }
+  function row(o) { return Object.assign({ u: ++uid, id: '', label: '', basis: 'date', due: '', supply: 0, pct: null, pay_days: 30, lock: false }, o); }
+  // 비율(%): pct가 있으면 계약 금액이 바뀔 때 금액을 다시 계산하고, 금액을 직접 넣은 회차(pct 없음)는 금액을 그대로 둠
+  function pctText(p) { return String(Math.round(p * 100) / 100); }
+  function pctOf(i) { return i.pct != null ? i.pct : E.supply ? i.supply / E.supply * 100 : 0; }
+  function calc() {
+    var s = E.supply, L = E.items.filter(function (i) { return !i.lock && i.pct != null; }); if (!s || !L.length) return;
+    L.forEach(function (i) { i.supply = Math.round(s * i.pct / 100); });
+    // 비율을 모두 더해 100%면 원 단위 끝전은 마지막 회차에 맞춤
+    if (Math.abs(E.items.reduce(function (n, i) { return n + pctOf(i); }, 0) - 100) < .005) L[L.length - 1].supply += s - E.items.reduce(function (n, i) { return n + i.supply; }, 0);
+  }
+  // 화면의 비율·금액 칸을 맞춤(지금 쓰고 있는 칸은 건드리지 않음)
+  function syncItems() { E.items.forEach(function (i) { var b = $('.ei[data-u="' + i.u + '"]'), a = $('[data-f=supply]', b), p = $('[data-f=pct]', b), t = pctOf(i); if (a !== document.activeElement) a.value = i.supply ? num(i.supply) : ''; if (p !== document.activeElement) p.value = t ? pctText(t) : ''; }); }
   function viewForm(id) {
     var c = id ? byId(id) : null; if (id && !c) return gone();
     E = c ? { id: c.id, ver: c.ver, supply: c.supply, items: c.items.map(function (i) { return row({ id: i.id, label: i.label, basis: i.basis, due: i.due, supply: i.supply, pay_days: i.pay_days, lock: !!(i.invoice_on || i.paid_on) }); }) }
@@ -205,8 +216,10 @@
       '<div class="two"><div class="field"><label for="e-mgr">담당자 <span class="n">(알림 메일을 받을 사람)</span></label><select class="in" id="e-mgr">' + opt([['', '없음 (권한 있는 모두에게)']].concat(H.people.map(function (p) { return [p.email, p.name + ' · ' + p.dept]; })), c ? c.manager : H.me.email) + '</select></div></div>' +
       '<div class="field"><label for="e-memo">계약 메모 <span class="n">(선택)</span></label><textarea class="in" id="e-memo" rows="3" maxlength="2000">' + esc(c ? c.memo : '') + '</textarea></div>' +
       '<div class="e-f"><p class="err" id="e-err" role="alert" hidden></p><a class="btn btn-t" href="#' + (c ? 'c/' + c.id : 'list') + '">취소</a><button class="btn btn-p" type="submit">' + (c ? '저장' : '계약 등록') + '</button></div></form>');
-    formItems(); formSum();
-    var s = $('#e-supply'); s.oninput = function () { E.supply = readNum(s); formSum(); };
+    // 고칠 때: 비율로 넣은 회차(원 단위까지 맞는 것)는 계약 금액을 바꾸면 같은 비율로 다시 계산
+    if (c) E.items.forEach(function (i) { var p = Math.round(i.supply / E.supply * 1e4) / 100; if (!i.lock && Math.abs(E.supply * p / 100 - i.supply) <= E.items.length) i.pct = p; });
+    formItems();
+    var s = $('#e-supply'); s.oninput = function () { E.supply = readNum(s); calc(); syncItems(); formSum(); };
     $('#e-novat').onchange = formSum; $('#e-start').onchange = $('#e-end').onchange = formItems;
     $('#e-form').addEventListener('input', function () { dirty = true; });
   }
@@ -220,12 +233,12 @@
     $('#e-items').innerHTML = E.items.map(function (i, n) {
       var u = i.u, l = i.lock ? ' disabled' : '';
       return '<div class="ei" data-u="' + u + '"><div class="field"><label for="i-l' + u + '">회차 이름</label><input class="in" id="i-l' + u + '" data-f="label" maxlength="60" value="' + esc(i.label) + '"></div><div class="field"><label for="i-b' + u + '">발행일</label><div class="ei-d"><select class="in" id="i-b' + u + '" data-f="basis"' + l + '>' + opt([['start', '개발 시작일'], ['end', '종료일'], ['date', '직접 입력']], i.basis) + '</select><input class="in" type="date" aria-label="발행일 날짜" data-f="due" value="' + dueOf(i) + '"' + (i.lock || i.basis !== 'date' ? ' disabled' : '') + '></div></div>' +
-        '<div class="field"><label for="i-s' + u + '">공급가액</label><div class="won"><input class="in" id="i-s' + u + '" data-f="supply" inputmode="numeric" autocomplete="off" value="' + (i.supply ? num(i.supply) : '') + '"' + l + '><span>원</span></div><small class="ei-v"></small></div><div class="field"><label for="i-p' + u + '">입금·지급 기한</label><div class="won p"><span>발행 후</span><input class="in" id="i-p' + u + '" data-f="pay_days" type="number" min="0" max="365" value="' + i.pay_days + '"><span>일</span></div></div>' +
+        '<div class="field"><label for="i-s' + u + '">비율과 공급가액</label><div class="won"><input class="in pc" data-f="pct" inputmode="decimal" autocomplete="off" aria-label="' + esc(i.label || (n + 1) + '번째 회차') + ' 비율(%)" placeholder="0" value="' + (pctOf(i) ? pctText(pctOf(i)) : '') + '"' + l + '><span>%</span><input class="in" id="i-s' + u + '" data-f="supply" inputmode="numeric" autocomplete="off" value="' + (i.supply ? num(i.supply) : '') + '"' + l + '><span>원</span></div><small class="ei-v"></small></div><div class="field"><label for="i-p' + u + '">입금·지급 기한</label><div class="won p"><span>발행 후</span><input class="in" id="i-p' + u + '" data-f="pay_days" type="number" min="0" max="365" value="' + i.pay_days + '"><span>일</span></div></div>' +
         (i.lock ? '<p class="ei-k">체크한 회차예요. 금액이나 발행일을 바꾸려면 체크를 먼저 취소해 주세요.</p>' : '<button type="button" class="ei-x" data-act="rmItem" aria-label="' + esc(i.label || (n + 1) + '번째 회차') + ' 빼기"' + (E.items.length < 2 ? ' disabled' : '') + '>✕</button>') + '</div>'; }).join('');
     $$('.ei [data-f]').forEach(function (el) {
       var i = E.items.filter(function (x) { return x.u === +el.closest('.ei').dataset.u; })[0], f = el.dataset.f;
       el.addEventListener(f === 'basis' ? 'change' : 'input', function () {
-        if (f === 'supply') { i.supply = readNum(el); formSum(); } else if (f === 'pay_days') i.pay_days = el.value; else i[f] = el.value;
+        if (f === 'supply') { i.supply = readNum(el); i.pct = null; calc(); syncItems(); formSum(); } else if (f === 'pct') { var v = el.value.replace(/[^\d.]/g, '').replace(/^(\d*\.?\d{0,2}).*$/, '$1'); if (+v > 100) v = '100'; if (v !== el.value) el.value = v; i.pct = +v || 0; i.supply = 0; calc(); syncItems(); formSum(); } else if (f === 'pay_days') i.pay_days = el.value; else i[f] = el.value;
         if (f === 'basis') { i.due = dueOf(i) || i.due; formItems(); $('#i-b' + i.u).focus(); }
       });
     });
@@ -234,8 +247,9 @@
   function formSum() {
     var nv = $('#e-novat').checked, vat = function (n) { return nv ? 0 : Math.floor(n / 10); }, s = E.supply, left = s - E.items.reduce(function (n, i) { return n + i.supply; }, 0);
     $('#e-sum').innerHTML = '<div><dt>VAT 별도</dt><dd>' + won(s) + '</dd></div><div><dt>VAT</dt><dd>' + won(vat(s)) + '</dd></div><div><dt>VAT 포함</dt><dd><b>' + won(s + vat(s)) + '</b></dd></div>';
-    $$('.ei').forEach(function (el, n) { var i = E.items[n]; $('.ei-v', el).textContent = i.supply ? 'VAT ' + num(vat(i.supply)) + ', 합계 ' + won(i.supply + vat(i.supply)) + (s ? ' (' + Math.round(i.supply / s * 1000) / 10 + '%)' : '') : ''; });
-    $('#e-chk').innerHTML = !s ? '' : left === 0 ? '<p class="okk">회차 합계가 계약 금액과 같아요.</p>' : '<p class="red">회차 합계가 계약 금액보다 ' + won(Math.abs(left)) + (left > 0 ? ' 적어요.' : ' 많아요.') + '</p>' + (left > 0 ? '<button type="button" class="btn btn-o btn-sm" data-act="fill">남은 금액을 마지막 회차에 넣기</button>' : '');
+    $$('.ei').forEach(function (el, n) { var i = E.items[n]; $('.ei-v', el).textContent = i.supply ? 'VAT ' + num(vat(i.supply)) + ', 합계 ' + won(i.supply + vat(i.supply)) : ''; });
+    var tp = E.items.reduce(function (n, i) { return n + pctOf(i); }, 0);
+    $('#e-chk').innerHTML = !s ? (tp ? '<p>비율 합계 ' + pctText(tp) + '%. 계약 금액을 넣으면 회차 금액이 계산돼요.</p>' : '') : left === 0 ? '<p class="okk">비율 합계 100%, 회차 합계가 계약 금액과 같아요.</p>' : '<p class="red">비율 합계 ' + pctText(tp) + '%, 회차 합계가 계약 금액보다 ' + won(Math.abs(left)) + (left > 0 ? ' 적어요.' : ' 많아요.') + '</p>' + (left > 0 ? '<button type="button" class="btn btn-o btn-sm" data-act="fill">남은 금액을 마지막 회차에 넣기</button>' : '');
   }
   async function saveForm(btn) {
     var er = $('#e-err'), bad = function (m, id) { er.textContent = m; er.hidden = false; if (id && $(id)) $(id).focus(); else er.scrollIntoView({ block: 'center' }); };
@@ -269,8 +283,8 @@
   /* ───── 엑셀(CSV) ───── */
   function csv(v) {
     var rows = v === 'list' ? [] : todoRows(base()); if (v === 'list') listRows().forEach(function (c) { c.items.forEach(function (i) { rows.push({ c: c, i: i, s: stat(i) }); }); });
-    var out = [['구분', '거래처', '계약명', '계약 시작일', '계약 종료일', '계약 공급가액', '담당자', '회차', '발행 예정일', '공급가액', 'VAT', 'VAT 포함', '상태', '계산서 날짜', '계산서 체크한 사람', '입금·지급 기한', '입금·지급 날짜', '입금·지급 체크한 사람', '메모']];
-    rows.forEach(function (x) { var c = x.c, i = x.i; out.push([c.kind === 'sale' ? '매출' : '매입', c.partner, c.name, c.start, c.end, c.supply, who(c.manager), i.label, i.due, i.supply, i.vat, i.supply + i.vat, stText(c, i, x.s)[0], i.invoice_on, who(i.invoice_by), i.invoice_on ? add(i.invoice_on, i.pay_days) : '', i.paid_on, who(i.paid_by), i.memo]); });
+    var out = [['구분', '거래처', '계약명', '계약 시작일', '계약 종료일', '계약 공급가액', '담당자', '회차', '발행 예정일', '비율(%)', '공급가액', 'VAT', 'VAT 포함', '상태', '계산서 날짜', '계산서 체크한 사람', '입금·지급 기한', '입금·지급 날짜', '입금·지급 체크한 사람', '메모']];
+    rows.forEach(function (x) { var c = x.c, i = x.i; out.push([c.kind === 'sale' ? '매출' : '매입', c.partner, c.name, c.start, c.end, c.supply, who(c.manager), i.label, i.due, Math.round(i.supply / c.supply * 1e4) / 100, i.supply, i.vat, i.supply + i.vat, stText(c, i, x.s)[0], i.invoice_on, who(i.invoice_by), i.invoice_on ? add(i.invoice_on, i.pay_days) : '', i.paid_on, who(i.paid_by), i.memo]); });
     var t = '\ufeff' + out.map(function (r) { return r.map(function (v) { v = String(v == null ? '' : v); if (/^[=+\-@\t]/.test(v)) v = "'" + v; return /[",\n\r]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; }).join(','); }).join('\r\n');
     var a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([t], { type: 'text/csv;charset=utf-8' })); a.download = '계약 계산서 현황 ' + H.today + '.csv'; document.body.appendChild(a); a.click(); setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 500);
   }
@@ -296,7 +310,7 @@
     delGo: async function (el) { var done = busy(el, '지우는 중'); try { await rpc('ct_delete', { p_id: el.dataset.id, p_reason: $('#d-why').value }); } catch (e) { done(); $('#d-err').textContent = e.message; $('#d-err').hidden = false; return; } closeDrawer(true); toast('계약을 지웠어요.'); await refresh(); location.hash = '#list'; },
     addItem: function () { E.items.push(row({})); dirty = true; formItems(); $('#i-l' + E.items[E.items.length - 1].u).focus(); },
     rmItem: function (el) { var u = +el.closest('.ei').dataset.u; E.items = E.items.filter(function (i) { return i.u !== u; }); dirty = true; formItems(); },
-    fill: function () { var L = E.items.filter(function (i) { return !i.lock; }), l = L[L.length - 1]; if (!l) return; l.supply += E.supply - E.items.reduce(function (n, i) { return n + i.supply; }, 0); dirty = true; formItems(); },
+    fill: function () { var L = E.items.filter(function (i) { return !i.lock; }), l = L[L.length - 1]; if (!l) return; l.supply += E.supply - E.items.reduce(function (n, i) { return n + i.supply; }, 0); var q = l.supply / E.supply * 100, q2 = Math.round(q * 100) / 100; l.pct = Math.abs(q - q2) * E.supply / 100 <= E.items.length ? q2 : q; calc(); dirty = true; formItems(); },
     tpl: function (el) {
       var keep = E.items.filter(function (i) { return i.lock; }), v = el.dataset.v, s = E.supply - keep.reduce(function (n, i) { return n + i.supply; }, 0), L;
       if (v === 'm') {
@@ -304,9 +318,10 @@
         L = []; for (var m = monthOf(a); m <= monthOf(b) && L.length < 120; m = addMonth(m, 1)) L.push(row({ label: +m.slice(0, 4) + '년 ' + +m.slice(5) + '월분', due: monthEnd(m) }));
         var used = keep.map(function (i) { return i.label; }); L = L.filter(function (i) { return used.indexOf(i.label) < 0; });
       } else L = v === '3' ? [row({ label: '계약금', basis: 'start' }), row({ label: '중도금' }), row({ label: '잔금', basis: 'end' })] : [row({ label: '계약금', basis: 'start' }), row({ label: '잔금', basis: 'end' })];
-      if (E.items.some(function (i) { return !i.lock && i.supply; }) && !confirm('넣어 둔 회차를 새로 채울까요?')) return;
-      if (s > 0) { var w = v === '3' ? [.3, .4, .3] : L.map(function () { return 1 / L.length; }), acc = 0; L.forEach(function (i, n) { i.supply = n === L.length - 1 ? s - acc : Math.floor(s * w[n] / 1000) * 1000; acc += i.supply; }); }
-      E.items = keep.concat(L); dirty = true; formItems();
+      if (E.items.some(function (i) { return !i.lock && (i.supply || i.pct); }) && !confirm('넣어 둔 회차를 새로 채울까요?')) return;
+      // 처음 채우는 비율일 뿐이고, 회차마다 고칠 수 있음. 체크한 회차가 있으면 남은 몫을 나눔
+      var w = v === '3' ? [30, 40, 30] : L.map(function () { return 100 / L.length; }), rest = E.supply ? Math.max(0, s / E.supply) : 1; L.forEach(function (i, n) { i.pct = w[n] * rest; });
+      E.items = keep.concat(L); calc(); dirty = true; formItems();
     },
     acc: async function (el) { var m = AC.filter(function (x) { return x.email === el.dataset.e; })[0], on = !!el.dataset.v; if (!on && !confirm(m.name + '님의 권한을 뺄까요? 바로 볼 수 없게 돼요.')) return; var done = busy(el, '바꾸는 중'); try { await rpc('ct_admin_set', { p_email: m.email, p_on: on }); } catch (e) { done(); return toast(e.message, true); } m.on = on; toast(m.name + '님' + (on ? '에게 권한을 줬어요.' : '의 권한을 뺐어요.')); if (m.email === H.me.email) { await refresh(); route(true); } else accBox(); },
     test: async function (el) { var done = busy(el, '보내는 중'); try { await mailFn('test'); toast('시험 메일을 보냈어요. 메일함을 확인해 주세요.'); } catch (e) { toast(e.message, true); } done(); }
