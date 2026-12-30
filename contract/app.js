@@ -94,6 +94,7 @@
   }
 
   /* ───── OTP ───── */
+  var OTP_NAME = '엔투 계약관리';   // 인증 앱 목록에 보이는 이름
   function otpForm(id) { return '<form class="otp-f" id="' + id + '" novalidate><label for="' + id + '-c">인증 앱에 보이는 6자리 번호</label><input class="in" id="' + id + '-c" inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="000000"><p class="err" role="alert" hidden></p><button class="btn btn-p btn-lg" type="submit">확인</button></form>'; }
   function bindOtp(id, done, quiet) {
     var f = $('#' + id), i = $('input', f), er = $('.err', f), going = false;
@@ -120,7 +121,7 @@
     if (H.otp === 'code') { app.innerHTML = shell('<div class="wrap"><div class="ct-otp"><h1>OTP 확인</h1><p>한 번 확인하면 8시간 동안 열려요.</p>' + otpForm('ot') + '<p class="hint">휴대폰을 바꿨거나 앱을 지웠다면 다른 포털 관리자에게 OTP 초기화를 부탁해 주세요.</p></div></div>'); return bindOtp('ot', done); }
     app.innerHTML = shell('<div class="wrap"><div class="ct-otp"><h1>OTP 등록</h1><p>이 페이지는 로그인한 뒤 휴대폰 인증 앱의 번호까지 확인해야 열려요. 처음 한 번만 등록하면 돼요.</p><div id="ot-b"><p class="hint">불러오는 중…</p></div></div></div>');
     var r; try { r = await call('ct_otp_start'); } catch (e) { $('#ot-b').innerHTML = '<p class="err">' + esc(e.message) + '</p>'; return; }
-    var uri = 'otpauth://totp/' + encodeURIComponent('N2SOFT:' + r.account) + '?secret=' + r.secret + '&issuer=N2SOFT', q = window.qrcode(0, 'M'); q.addData(uri); q.make();
+    var uri = 'otpauth://totp/' + encodeURIComponent(OTP_NAME) + ':' + encodeURIComponent(r.account) + '?secret=' + r.secret + '&issuer=' + encodeURIComponent(OTP_NAME), q = window.qrcode(0, 'M'); q.addData(uri); q.make();
     $('#ot-b').innerHTML = '<ol class="otp-s"><li><b>휴대폰에 인증 앱을 설치하세요</b><p>Google Authenticator나 Microsoft Authenticator면 돼요. 이미 있으면 그대로 쓰세요.</p></li><li><b>앱에서 + 를 누르고 QR 코드를 찍으세요</b><div class="otp-q">' + q.createSvgTag({ cellSize: 4, margin: 16, scalable: true, alt: 'OTP 등록 QR 코드' }) + '</div><p>지금 휴대폰으로 보고 있다면 <a href="' + esc(uri) + '">인증 앱에서 열기</a>를 누르거나, 아래 키를 앱에 직접 넣으세요.</p><p class="otp-k"><code>' + r.secret.replace(/(.{4})(?=.)/g, '$1 ') + '</code><button type="button" class="btn btn-o btn-sm" data-act="otpCopy" data-v="' + r.secret + '">키 복사</button></p></li><li><b>앱에 나온 번호를 넣으세요</b>' + otpForm('ot') + '</li></ol><p class="hint">QR 코드와 키는 비밀번호와 같아요. 캡처하거나 다른 사람에게 보내지 마세요.</p>';
     bindOtp('ot', function () { toast('OTP를 등록했어요.'); done(); }, true);
   }
