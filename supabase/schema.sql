@@ -93,6 +93,7 @@ language sql stable security definer set search_path = public as $$
   from public.services s
   left join public.members m on m.email = s.owner_email
   where public.is_member() and s.is_public and not public.can_view(s.groups, s.allowed_emails)
+    and s.url !~* '^https?://[^/?#]+(/[^?#]*)?/contract/?([?#].*)?$'   -- 계약·계산서 관리는 이름도 숨김(upgrade-contract.sql)
   order by s.sort, s.created_at
 $$;
 
