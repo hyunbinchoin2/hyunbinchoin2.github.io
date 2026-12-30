@@ -28,6 +28,11 @@ create table if not exists public.ct_contracts (
   deleted_at timestamptz,
   check (end_date >= start_date)
 );
+-- 계약서 날인: 누가 먼저 찍든 상관없이 따로 체크. 둘 다 있으면 계약서 완료
+alter table public.ct_contracts add column if not exists our_sign_on date;
+alter table public.ct_contracts add column if not exists our_sign_by text;
+alter table public.ct_contracts add column if not exists their_sign_on date;
+alter table public.ct_contracts add column if not exists their_sign_by text;
 create table if not exists public.ct_items (
   id          uuid primary key default gen_random_uuid(),
   contract_id uuid not null references public.ct_contracts(id) on delete restrict,
@@ -114,9 +119,10 @@ begin
     'me', json_build_object('email', m.email, 'name', m.name, 'dept', m.dept, 'role', m.role),
     'people', (select coalesce(json_agg(json_build_object('email', p.email, 'name', p.name, 'dept', p.dept) order by p.name), '[]'::json) from public.ct_access a join public.members p on p.email = a.email and p.active),
     'names', (select coalesce(json_object_agg(p.email, p.name), '{}'::json) from public.members p where p.email in
-        (select manager from public.ct_contracts union select created_by from public.ct_contracts union select invoice_by from public.ct_items union select paid_by from public.ct_items)),
+        (select manager from public.ct_contracts union select created_by from public.ct_contracts union select our_sign_by from public.ct_contracts union select their_sign_by from public.ct_contracts union select invoice_by from public.ct_items union select paid_by from public.ct_items)),
     'contracts', (select coalesce(json_agg(json_build_object('id', c.id, 'kind', c.kind, 'partner', c.partner, 'name', c.name, 'start', c.start_date, 'end', c.end_date, 'supply', c.supply,
         'vat', case when c.no_vat then 0 else c.supply / 10 end, 'no_vat', c.no_vat, 'manager', c.manager, 'memo', c.memo, 'ver', c.ver, 'created_at', c.created_at, 'created_by', c.created_by,
+        'our_on', c.our_sign_on, 'our_by', c.our_sign_by, 'their_on', c.their_sign_on, 'their_by', c.their_sign_by,
         'items', (select coalesce(json_agg(json_build_object('id', i.id, 'label', i.label, 'basis', i.basis, 'due', i.due_date, 'supply', i.supply, 'vat', i.vat, 'pay_days', i.pay_days, 'memo', i.memo,
             'invoice_on', i.invoice_on, 'invoice_by', i.invoice_by, 'paid_on', i.paid_on, 'paid_by', i.paid_by) order by i.seq), '[]'::json) from public.ct_items i where i.contract_id = c.id)
       ) order by c.created_at desc), '[]'::json) from public.ct_contracts c where c.deleted_at is null));
@@ -256,6 +262,28 @@ begin
   perform public.ct_write(c.id, public.ct_word(c.kind, p_what) || ' 취소', i.label || ' (체크했던 날짜 ' || was || ')' || E'\n사유: ' || left(btrim(p_reason), 500));
 end $$;
 
+-- 계약서 날인 체크(p_on 날짜)와 취소(p_on null, 이유 필수). p_side: our 우리, their 상대방
+create or replace function public.ct_sign(p_contract uuid, p_side text, p_on date, p_reason text default null) returns void
+language plpgsql security definer set search_path = public as $$
+declare me text := public.ct_need(); c public.ct_contracts; was date; w text := case p_side when 'our' then '우리 날인' else '상대방 날인' end;
+begin
+  select * into c from public.ct_contracts where id = p_contract and deleted_at is null for update;
+  if c.id is null or coalesce(p_side, '') not in ('our', 'their') then perform public.ct_err('계약을 찾지 못했어요. 새로고침해 주세요.'); end if;
+  was := case p_side when 'our' then c.our_sign_on else c.their_sign_on end;
+  if p_on is null then
+    if was is null then perform public.ct_err('이미 취소돼 있거나 날짜가 비어 있어요. 새로고침해 주세요.'); end if;
+    if btrim(coalesce(p_reason, '')) = '' then perform public.ct_err('취소하는 이유를 적어 주세요.'); end if;
+  else
+    if was is not null then perform public.ct_err('다른 사람이 이미 체크했어요. 새로고침해 주세요.'); end if;
+    if p_on > public.ct_today() then perform public.ct_err('아직 오지 않은 날짜로는 체크할 수 없어요.'); end if;
+    if p_on < date '2000-01-01' then perform public.ct_err('날짜를 다시 확인해 주세요.'); end if;
+  end if;
+  if p_side = 'our' then update public.ct_contracts set our_sign_on = p_on, our_sign_by = case when p_on is null then null else me end where id = c.id;
+  else update public.ct_contracts set their_sign_on = p_on, their_sign_by = case when p_on is null then null else me end where id = c.id; end if;
+  perform public.ct_write(c.id, '계약서 ' || w || case when p_on is null then ' 취소' else ' 체크' end,
+    case when p_on is null then '체크했던 날짜 ' || was || E'\n사유: ' || left(btrim(p_reason), 500) else '날짜 ' || p_on end);
+end $$;
+
 create or replace function public.ct_memo(p_item uuid, p_memo text) returns void
 language plpgsql security definer set search_path = public as $$
 declare i public.ct_items; m text := btrim(coalesce(p_memo, ''));
@@ -326,7 +354,7 @@ update public.services set groups = '{}' where public.ct_is_url(url);   -- 먼�
 do $$ declare f record; begin
   for f in select p.oid::regprocedure as sig, p.proname from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname like 'ct\_%' loop
     execute format('revoke all on function %s from public, anon, authenticated', f.sig);
-    if f.proname in ('ct_home','ct_save','ct_delete','ct_check','ct_uncheck','ct_memo','ct_logs','ct_admin_access','ct_admin_set','ct_is_url') then execute format('grant execute on function %s to authenticated', f.sig); end if;
+    if f.proname in ('ct_home','ct_save','ct_delete','ct_check','ct_uncheck','ct_sign','ct_memo','ct_logs','ct_admin_access','ct_admin_set','ct_is_url') then execute format('grant execute on function %s to authenticated', f.sig); end if;
   end loop;
 end $$;
 notify pgrst, 'reload schema';

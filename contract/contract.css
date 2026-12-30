@@ -12,6 +12,7 @@
 .c-more{display:flex;gap:6px;flex-wrap:wrap;margin:16px 0 6px}
 .c-none{padding:48px 0;text-align:center;color:var(--mute)}.c-empty{margin-top:20px;border:1px dashed var(--rule2);border-radius:20px;padding:44px 24px;display:grid;gap:12px;justify-items:center;text-align:center}.c-empty h2{margin:0}
 .kd{font-style:normal;font-size:12.5px;font-weight:600;border-radius:6px;padding:2px 7px;vertical-align:1px}.kd.sale{background:var(--ink);color:#fff}.kd.buy{box-shadow:inset 0 0 0 1px var(--ink);color:var(--ink)}
+.c-sign{background:var(--wash);border-radius:10px;padding:8px 14px;margin:10px 0}.c-sign .mb{font-size:15px;color:var(--ink);margin-left:4px}.it-c.sg{max-width:420px;margin-top:10px}.cmain h2 .n{font-weight:500;font-size:15px;color:var(--mute);margin-left:4px}
 /* 회차 줄 */
 .its{list-style:none}.it{display:grid;grid-template-columns:120px minmax(0,1fr) 170px 316px;gap:18px;align-items:center;padding:16px 4px;border-bottom:1px solid var(--rule)}
 .it-s b{display:block;font-size:15px}.it-s span,.it-s small{display:block;font-size:13.5px;color:var(--ink2)}.it-s small{color:var(--mute)}

@@ -112,8 +112,19 @@
   }
   function kindTag(c) { return '<em class="kd ' + c.kind + '">' + (c.kind === 'sale' ? '매출' : '매입') + '</em>'; }
 
+  /* ───── 계약서 날인 ───── */
+  // our 우리, their 상대방. 순서와 상관없이 둘 다 되면 완료
+  function sideWord(s) { return s === 'our' ? '우리 날인' : '상대방 날인'; }
+  function signed(c) { return !!(c.our_on && c.their_on); }
+  function signText(c) { return signed(c) ? '완료' : c.our_on ? '상대방 날인 대기' : c.their_on ? '우리 날인 필요' : '날인 전'; }
+  function signChk(c, s) {
+    var on = c[s + '_on'], by = who(c[s + '_by']), w = sideWord(s);
+    return on ? '<button type="button" class="ck on" data-act="unsign" data-id="' + c.id + '" data-s="' + s + '" aria-label="' + w + ' 체크됨, ' + md(on) + ', ' + esc(by) + '. 눌러서 취소"><b><i aria-hidden="true">✓</i>' + w + '</b><small>' + dot(on).slice(2) + ' ' + esc(by) + '</small></button>'
+      : '<button type="button" class="ck" data-act="sign" data-id="' + c.id + '" data-s="' + s + '"><b><i aria-hidden="true"></i>' + w + '</b></button>';
+  }
+
   /* ───── 챙길 것 ───── */
-  var F = { kind: '', st: 'todo', q: '', mgr: '' };
+  var F = { kind: '', st: 'todo', q: '', mgr: '', sign: false };
   var ST = [['lateInv', '계산서 지연'], ['latePay', '입금·지급 지연'], ['soonInv', '30일 안 계산서'], ['waitPay', '입금·지급 대기']];
   function base() {
     var q = F.q.trim().toLowerCase();
@@ -138,6 +149,7 @@
       var L = sum(s[0]), amt = function (k) { return L.filter(function (x) { return x.c.kind === k; }).reduce(function (n, x) { return n + x.i.supply + x.i.vat; }, 0); }, a = amt('sale'), b = amt('buy');
       return '<button type="button" class="tile2' + (/^late/.test(s[0]) && L.length ? ' red' : '') + '" data-act="st" data-v="' + s[0] + '" aria-pressed="' + (F.st === s[0]) + '"><span>' + s[1] + '</span><b>' + L.length + '건</b><small>' + (L.length ? [a ? '매출 ' + won(a) : '', b ? '매입 ' + won(b) : ''].filter(Boolean).join('<br>') : '없어요') + '</small></button>'; }).join('') + '</div>' +
       '<div class="c-more" role="group" aria-label="보기">' + [['todo', '챙길 것만'], ['plan', '예정'], ['done', '완료'], ['all', '모두']].map(function (s) { var n = s[0] === 'all' ? r.length : s[0] === 'todo' ? r.filter(function (x) { return x.s.k !== 'done' && x.s.k !== 'plan'; }).length : sum(s[0]).length; return '<button type="button" class="tg" data-act="st" data-v="' + s[0] + '" aria-pressed="' + (F.st === s[0]) + '">' + s[1] + ' ' + n + '</button>'; }).join('') + '</div>' +
+      (function () { var n = H.contracts.filter(function (c) { return !signed(c); }).length; return n ? '<p class="c-sign">계약서 날인이 끝나지 않은 계약이 <b>' + n + '건</b> 있어요. <button type="button" class="mb" data-act="signList">보기</button></p>' : ''; })() +
       (!H.contracts.length ? '<div class="c-empty"><h2>첫 계약을 등록해 주세요</h2><p>계약금·중도금·잔금을 넣으면 발행할 때와 입금 기한을 알려 드려요.</p><a class="btn btn-p" href="#new">계약 등록</a></div>' : rows.length ? itemTable(rows, true) : '<p class="c-none">' + (F.st === 'todo' && !F.q && !F.kind && !F.mgr ? '지금 챙길 것이 없어요.' : '조건에 맞는 것이 없어요.') + '</p>');
   }
   function itemTable(rows, full) {
@@ -151,15 +163,15 @@
   /* ───── 계약 목록 ───── */
   function listRows() {
     var q = F.q.trim().toLowerCase();
-    return H.contracts.filter(function (c) { return (!F.kind || c.kind === F.kind) && (!F.mgr || (F.mgr === '-' ? !c.manager : c.manager === F.mgr)) && (!q || (c.partner + ' ' + c.name).toLowerCase().indexOf(q) >= 0); });
+    return H.contracts.filter(function (c) { return (!F.sign || !signed(c)) && (!F.kind || c.kind === F.kind) && (!F.mgr || (F.mgr === '-' ? !c.manager : c.manager === F.mgr)) && (!q || (c.partner + ' ' + c.name).toLowerCase().indexOf(q) >= 0); });
   }
   function viewList() { page('list', '<h1 class="sr">계약</h1>' + filterBar('list') + '<div id="l-box"></div>'); bindFilter(listBox); listBox(); }
   function prog(c, k) { var n = c.items.filter(function (i) { return i[k]; }).length; return n + '/' + c.items.length; }
   function listBox() {
     var L = listRows();
-    $('#l-box').innerHTML = L.length ? '<table class="tb"><thead><tr><th>계약</th><th>기간</th><th class="r">공급가액</th><th class="r">VAT</th><th class="r">VAT 포함</th><th>진행</th><th>담당자</th></tr></thead><tbody>' + L.map(function (c) {
+    $('#l-box').innerHTML = '<div class="c-more"><button type="button" class="tg" data-act="signOnly" aria-pressed="' + F.sign + '">계약서 날인이 안 끝난 것만</button></div>' + (L.length ? '<table class="tb"><thead><tr><th>계약</th><th>기간</th><th class="r">공급가액</th><th class="r">VAT</th><th class="r">VAT 포함</th><th>계약서</th><th>진행</th><th>담당자</th></tr></thead><tbody>' + L.map(function (c) {
       var late = c.items.filter(function (i) { return /^late/.test(stat(i).k); }).length, done = c.items.every(function (i) { return stat(i).k === 'done'; });
-      return '<tr><td class="cnm">' + kindTag(c) + ' <a href="#c/' + c.id + '"><b>' + esc(c.partner) + '</b> ' + esc(c.name) + '</a></td><td data-l="기간">' + dot(c.start) + ' ~ ' + dot(c.end) + '</td><td class="r" data-l="공급가액">' + num(c.supply) + '</td><td class="r" data-l="VAT">' + num(c.vat) + '</td><td class="r" data-l="VAT 포함"><b>' + num(c.supply + c.vat) + '</b></td><td data-l="진행">' + (done ? '완료' : '계산서 ' + prog(c, 'invoice_on') + ', ' + word(c.kind, 'paid') + ' ' + prog(c, 'paid_on')) + (late ? '<br><span class="red">지연 ' + late + '건</span>' : '') + '</td><td data-l="담당자">' + (esc(who(c.manager)) || '<span class="mu">없음</span>') + '</td></tr>'; }).join('') + '</tbody></table>' : '<p class="c-none">' + (H.contracts.length ? '조건에 맞는 계약이 없어요.' : '아직 등록한 계약이 없어요.') + '</p>';
+      return '<tr><td class="cnm">' + kindTag(c) + ' <a href="#c/' + c.id + '"><b>' + esc(c.partner) + '</b> ' + esc(c.name) + '</a></td><td data-l="기간">' + dot(c.start) + ' ~ ' + dot(c.end) + '</td><td class="r" data-l="공급가액">' + num(c.supply) + '</td><td class="r" data-l="VAT">' + num(c.vat) + '</td><td class="r" data-l="VAT 포함"><b>' + num(c.supply + c.vat) + '</b></td><td data-l="계약서">' + (signed(c) ? '완료' : '<b>' + signText(c) + '</b>') + '</td><td data-l="진행">' + (done ? '완료' : '계산서 ' + prog(c, 'invoice_on') + ', ' + word(c.kind, 'paid') + ' ' + prog(c, 'paid_on')) + (late ? '<br><span class="red">지연 ' + late + '건</span>' : '') + '</td><td data-l="담당자">' + (esc(who(c.manager)) || '<span class="mu">없음</span>') + '</td></tr>'; }).join('') + '</tbody></table>' : '<p class="c-none">' + (H.contracts.length ? '조건에 맞는 계약이 없어요.' : '아직 등록한 계약이 없어요.') + '</p>');
   }
 
   /* ───── 계약 상세 ───── */
@@ -172,6 +184,7 @@
     page('list', '<div class="o-h"><div><p>' + kindTag(c) + ' ' + esc(c.partner) + '</p><h1>' + esc(c.name) + '</h1></div><div class="o-b"><button class="btn btn-t" type="button" data-act="del" data-id="' + c.id + '">삭제</button><a class="btn btn-o" href="#edit/' + c.id + '">고치기</a></div></div>' +
       '<dl class="sum"><div><dt>공급가액 (VAT 별도)</dt><dd>' + won(c.supply) + '</dd></div><div><dt>VAT' + (c.no_vat ? ' (없음)' : '') + '</dt><dd>' + won(c.vat) + '</dd></div><div><dt>VAT 포함</dt><dd><b>' + won(c.supply + c.vat) + '</b></dd></div><div><dt>기간</dt><dd class="s">' + dot(c.start) + ' ~ ' + dot(c.end) + '</dd></div><div><dt>담당자</dt><dd class="s">' + (esc(who(c.manager)) || '없음 (모두에게 알림)') + '</dd></div></dl>' +
       (c.memo ? '<p class="o-m">' + text(c.memo) + '</p>' : '') + (diffSum ? '<p class="c-warn">회차를 모두 더하면 계약 금액보다 ' + won(Math.abs(diffSum)) + (diffSum > 0 ? ' 적어요.' : ' 많아요.') + '</p>' : '') +
+      '<h2>계약서 <span class="n">' + signText(c) + '</span></h2><p class="hint">누가 먼저 찍든 상관없이, 날인이 된 쪽을 체크해 주세요.</p><div class="it-c sg">' + signChk(c, 'our') + signChk(c, 'their') + '</div>' +
       '<h2>회차</h2>' + itemTable(c.items.map(function (i) { return { c: c, i: i, s: stat(i) }; }), false) + '<h2>이력</h2><div id="o-log"><p class="hint">불러오는 중…</p></div>');
     logs($('#o-log'), id);
   }
@@ -283,8 +296,8 @@
   /* ───── 엑셀(CSV) ───── */
   function csv(v) {
     var rows = v === 'list' ? [] : todoRows(base()); if (v === 'list') listRows().forEach(function (c) { c.items.forEach(function (i) { rows.push({ c: c, i: i, s: stat(i) }); }); });
-    var out = [['구분', '거래처', '계약명', '계약 시작일', '계약 종료일', '계약 공급가액', '담당자', '회차', '발행 예정일', '비율(%)', '공급가액', 'VAT', 'VAT 포함', '상태', '계산서 날짜', '계산서 체크한 사람', '입금·지급 기한', '입금·지급 날짜', '입금·지급 체크한 사람', '메모']];
-    rows.forEach(function (x) { var c = x.c, i = x.i; out.push([c.kind === 'sale' ? '매출' : '매입', c.partner, c.name, c.start, c.end, c.supply, who(c.manager), i.label, i.due, Math.round(i.supply / c.supply * 1e4) / 100, i.supply, i.vat, i.supply + i.vat, stText(c, i, x.s)[0], i.invoice_on, who(i.invoice_by), i.invoice_on ? add(i.invoice_on, i.pay_days) : '', i.paid_on, who(i.paid_by), i.memo]); });
+    var out = [['구분', '거래처', '계약명', '계약 시작일', '계약 종료일', '계약 공급가액', '담당자', '계약서', '우리 날인일', '상대방 날인일', '회차', '발행 예정일', '비율(%)', '공급가액', 'VAT', 'VAT 포함', '상태', '계산서 날짜', '계산서 체크한 사람', '입금·지급 기한', '입금·지급 날짜', '입금·지급 체크한 사람', '메모']];
+    rows.forEach(function (x) { var c = x.c, i = x.i; out.push([c.kind === 'sale' ? '매출' : '매입', c.partner, c.name, c.start, c.end, c.supply, who(c.manager), signText(c), c.our_on, c.their_on, i.label, i.due, Math.round(i.supply / c.supply * 1e4) / 100, i.supply, i.vat, i.supply + i.vat, stText(c, i, x.s)[0], i.invoice_on, who(i.invoice_by), i.invoice_on ? add(i.invoice_on, i.pay_days) : '', i.paid_on, who(i.paid_by), i.memo]); });
     var t = '\ufeff' + out.map(function (r) { return r.map(function (v) { v = String(v == null ? '' : v); if (/^[=+\-@\t]/.test(v)) v = "'" + v; return /[",\n\r]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; }).join(','); }).join('\r\n');
     var a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([t], { type: 'text/csv;charset=utf-8' })); a.download = '계약 계산서 현황 ' + H.today + '.csv'; document.body.appendChild(a); a.click(); setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 500);
   }
@@ -304,6 +317,11 @@
     ckGo: function (el) { var x = find(el.dataset.id), w = el.dataset.w; return doing(el, '저장하는 중', 'ct_check', { p_item: x.i.id, p_what: w, p_on: $('#d-on').value || null }, word(x.c.kind, w) + ' 체크를 저장했어요.'); },
     un: function (el) { var x = find(el.dataset.id), w = el.dataset.w, on = w === 'invoice' ? x.i.invoice_on : x.i.paid_on, by = w === 'invoice' ? x.i.invoice_by : x.i.paid_by; drawer(word(x.c.kind, w) + ' 체크 취소', sumLine(x) + '<p>' + mdw(on) + ' 날짜로 ' + esc(who(by)) + '님이 체크했어요.</p><div class="field"><label for="d-why">취소하는 이유</label><textarea class="in" id="d-why" rows="3" maxlength="500" placeholder="예: 다른 계약과 착각했어요" autofocus></textarea></div><p class="hint">이유와 함께 이력에 남아요.</p>' + ERR, '<button class="btn btn-t" type="button" data-act="close">닫기</button><button class="btn btn-danger" type="button" data-act="unGo" data-id="' + x.i.id + '" data-w="' + w + '">체크 취소하기</button>'); },
     unGo: function (el) { return doing(el, '취소하는 중', 'ct_uncheck', { p_item: el.dataset.id, p_what: el.dataset.w, p_reason: $('#d-why').value }, '체크를 취소했어요.'); },
+    sign: function (el) { var c = byId(el.dataset.id), s = el.dataset.s; drawer('계약서 ' + sideWord(s) + ' 체크', '<p class="dr-c">' + kindTag(c) + ' <b>' + esc(c.partner) + '</b> ' + esc(c.name) + '</p><div class="field"><label for="d-on">날인한 날짜</label><input class="in" type="date" id="d-on" max="' + H.today + '" value="' + H.today + '"></div>' + (s === 'their' ? '<p class="hint">날인된 계약서를 받은 날짜로 넣어도 돼요.</p>' : '') + ERR, '<button class="btn btn-t" type="button" data-act="close">닫기</button><button class="btn btn-p" type="button" data-act="signGo" data-id="' + c.id + '" data-s="' + s + '">체크하기</button>'); $('[data-act=signGo]').focus(); },
+    signGo: function (el) { if (!$('#d-on').value) { $('#d-err').textContent = '날짜를 골라 주세요.'; $('#d-err').hidden = false; return; } return doing(el, '저장하는 중', 'ct_sign', { p_contract: el.dataset.id, p_side: el.dataset.s, p_on: $('#d-on').value }, sideWord(el.dataset.s) + ' 체크를 저장했어요.'); },
+    unsign: function (el) { var c = byId(el.dataset.id), s = el.dataset.s; drawer(sideWord(s) + ' 체크 취소', '<p class="dr-c">' + kindTag(c) + ' <b>' + esc(c.partner) + '</b> ' + esc(c.name) + '</p><p>' + mdw(c[s + '_on']) + ' 날짜로 ' + esc(who(c[s + '_by'])) + '님이 체크했어요.</p><div class="field"><label for="d-why">취소하는 이유</label><textarea class="in" id="d-why" rows="3" maxlength="500" autofocus></textarea></div><p class="hint">이유와 함께 이력에 남아요.</p>' + ERR, '<button class="btn btn-t" type="button" data-act="close">닫기</button><button class="btn btn-danger" type="button" data-act="unsignGo" data-id="' + c.id + '" data-s="' + s + '">체크 취소하기</button>'); },
+    unsignGo: function (el) { return doing(el, '취소하는 중', 'ct_sign', { p_contract: el.dataset.id, p_side: el.dataset.s, p_on: null, p_reason: $('#d-why').value }, '체크를 취소했어요.'); },
+    signOnly: function () { F.sign = !F.sign; listBox(); $('[data-act=signOnly]').focus(); }, signList: function () { F.sign = true; F.kind = F.mgr = F.q = ''; location.hash = '#list'; },
     memo: function (el) { var x = find(el.dataset.id); drawer('메모', sumLine(x) + '<div class="field"><label for="d-memo">메모</label><textarea class="in" id="d-memo" rows="5" maxlength="1000" placeholder="예: 고객사 요청으로 다음 달에 발행하기로 함" autofocus>' + esc(x.i.memo) + '</textarea></div>' + ERR, '<button class="btn btn-t" type="button" data-act="close">닫기</button><button class="btn btn-p" type="button" data-act="memoGo" data-id="' + x.i.id + '">저장</button>'); },
     memoGo: function (el) { return doing(el, '저장하는 중', 'ct_memo', { p_item: el.dataset.id, p_memo: $('#d-memo').value }, '메모를 저장했어요.'); },
     del: function (el) { var c = byId(el.dataset.id); drawer('계약 삭제', '<p><b>' + esc(c.partner) + '</b> ' + esc(c.name) + '</p><p>계약과 회차가 화면에서 모두 사라져요. 이력은 남아요.</p><div class="field"><label for="d-why">지우는 이유</label><textarea class="in" id="d-why" rows="3" maxlength="500" autofocus></textarea></div>' + ERR, '<button class="btn btn-t" type="button" data-act="close">닫기</button><button class="btn btn-danger" type="button" data-act="delGo" data-id="' + c.id + '">계약 삭제하기</button>'); },
@@ -333,7 +351,7 @@
   document.addEventListener('submit', function (e) { if (e.target.id === 'e-form') { e.preventDefault(); saveForm($('[type=submit]', e.target)); } });
   document.addEventListener('keydown', function (e) {
     if (e.key === 'Escape') closeDrawer();
-    if (e.key === 'Enter' && e.target.id === 'd-on') { e.preventDefault(); $('[data-act=ckGo]').click(); }
+    if (e.key === 'Enter' && e.target.id === 'd-on') { e.preventDefault(); $('[data-act=ckGo],[data-act=signGo]').click(); }
     if (e.key === 'Tab') { var box = $('#v-drw'); if (!box) return; var f = $$('button:not([disabled]),input:not([disabled]),select,textarea,a[href]', box); if (e.shiftKey && document.activeElement === f[0]) { e.preventDefault(); f[f.length - 1].focus(); } else if (!e.shiftKey && document.activeElement === f[f.length - 1]) { e.preventDefault(); f[0].focus(); } }
   });
   window.addEventListener('beforeunload', function (e) { if (dirty) { e.preventDefault(); e.returnValue = ''; } });
