@@ -82,7 +82,7 @@
   var PENDING_KEY = 'n2portal:pending-code';   // 인증번호를 보낸 메일 주소(10분 동안만)
   var KEEP_KEY = 'n2portal:keep';
   function keepLogin() { return LOCAL.get(KEEP_KEY) === '1'; }
-  // '로그인 상태 유지'를 고르면 브라우저를 닫아도 유지, 아니면 창을 닫을 때까지만 유지합니다.
+  // '오늘만 로그인 유지'를 고르면 브라우저를 닫아도 자정까지 유지, 아니면 창을 닫을 때까지만 유지합니다. 자정에 지우는 일은 js/session.js가 합니다.
   var authStorage = {
     getItem: function (k) { var v = SESSION.get(k); return v !== null && v !== undefined ? v : LOCAL.get(k); },
     setItem: function (k, v) { if (keepLogin()) { LOCAL.set(k, v); SESSION.del(k); } else { SESSION.set(k, v); LOCAL.del(k); } },
@@ -101,7 +101,7 @@
     return safeUrl(v);
   }
   function hostOf(u) { try { return new URL(u).host.replace(/^www\./, ''); } catch (e) { return String(u); } }
-  // 포털과 같은 주소(예: /c1report/)의 서비스는 같은 탭에서 엽니다. 새 탭은 '로그인 상태 유지'를 안 했으면 세션이 없습니다.
+  // 포털과 같은 주소(예: /c1report/)의 서비스는 같은 탭에서 엽니다. 새 탭은 '오늘만 로그인 유지'를 안 했으면 세션이 없습니다.
   function sameSite(u) { try { return new URL(u, location.href).origin === location.origin; } catch (e) { return false; } }
   function openAttrs(u) { return sameSite(u) ? '' : ' target="_blank" rel="noopener noreferrer"'; }
   // 포털 안 페이지(선물 추첨처럼 포털 로그인을 그대로 쓰는 곳): 포털과 같은 주소이고 N2 패스 대상 이름이 비었거나 'portal'.
@@ -363,7 +363,7 @@
       var em = mode === 'blank' ? '' : String(ui.email || '').trim();
       name = '<span class="p-name p-mail' + (em ? '' : ' dim') + '" id="pmail">' + (em ? esc(em) : '회사 메일') + '</span>';
       sub = '<span class="p-sub">' + (mode === 'blank' ? '엔투소프트 임직원 전용' : ui.step === 'code' ? '인증번호를 기다리고 있습니다' : '인증하면 오늘의 N2 패스가 발급됩니다') + '</span>';
-      foot = '<span id="pkeep">' + (keepLogin() ? '로그인 상태 유지' : '창을 닫으면 로그아웃') + '</span>';
+      foot = '<span id="pkeep">' + (keepLogin() ? '오늘만 로그인 유지' : '창을 닫으면 로그아웃') + '</span>';
     }
     var front = '<span class="face front">' + GL + FOIL + '<span class="shine"></span><span class="scan"></span><span class="p-top"><span class="p-lab">N2 패스</span>' + CHIP + '</span>' +
       name + sub + '<span class="p-foot">' + foot + '<img src="' + LOGO + '" alt=""></span></span>';
@@ -373,7 +373,7 @@
     var back = '<span class="face back"><span class="shine"></span><span class="stripe"></span><span class="b-body">' +
       '<span class="b-row"><span>회사 메일</span><b>' + esc(me.email) + '</b></span>' +
       '<span class="b-row"><span>발급</span><b>' + esc(issuedText()) + '</b></span>' +
-      '<span class="b-row"><span>로그인 상태 유지</span><b>' + (keepLogin() ? '켜짐' : '꺼짐') + '</b></span></span>' +
+      '<span class="b-row"><span>오늘만 로그인 유지</span><b>' + (keepLogin() ? '켜짐' : '꺼짐') + '</b></span></span>' +
       '<span class="b-foot">' + (sso.length ? '열리는 곳' + names : 'N2 패스로 열리는 서비스가 아직 없습니다') + '</span></span>';
     var label = 'N2 패스, ' + me.name + ', ' + me.dept + (me.role !== 'member' ? ' ' + ROLE[me.role] : '') + ', ' + sso.length + '곳 바로 입장. 누르면 뒷면을 봅니다';
     return '<button type="button" class="pass" id="pass" data-act="flipPass" aria-pressed="false" aria-label="' + esc(label) + '" title="눌러서 뒷면 보기"><span class="card-in">' + front + back + '</span></button>';
@@ -479,7 +479,7 @@
       body = '<form class="lg-form" data-submit="sendCode" novalidate>' +
         '<div><h1>로그인</h1><p class="lead">회사 메일로 받은 인증번호로 로그인합니다.</p></div>' +
         '<div class="field' + (ui.loginErr ? ' shake' : '') + '"><label for="lg-email">회사 메일</label><input class="in" id="lg-email" name="email" type="email" autocomplete="email" autocapitalize="off" spellcheck="false" value="' + esc(ui.email) + '"' + errAttr() + '>' + errHtml() + '</div>' +
-        '<label class="check"><input type="checkbox" name="keep"' + (keepLogin() ? ' checked' : '') + '><span>로그인 상태 유지</span></label>' +
+        '<label class="check"><input type="checkbox" name="keep"' + (keepLogin() ? ' checked' : '') + '><span>오늘만 로그인 유지 (밤 12시에 로그아웃)</span></label>' +
         (ui.loginNote ? '<p class="hint" role="status">' + esc(ui.loginNote) + '</p>' : '') +
         '<button class="btn btn-p btn-lg" type="submit"' + dis() + '>' + (ui.busy ? '<span class="spin" aria-hidden="true"></span>보내는 중…' : '인증번호 받기') + '</button>' +
         '<p class="hint">계정은 관리자가 발급합니다.<br>처음이라면 관리자에게 발급을 요청하세요.</p></form>';
@@ -1776,7 +1776,7 @@
   });
   $app.addEventListener('change', function (e) {
     var el = e.target;
-    if (el.name === 'keep') { var k = document.getElementById('pkeep'); if (k) k.textContent = el.checked ? '로그인 상태 유지' : '창을 닫으면 로그아웃'; }
+    if (el.name === 'keep') { var k = document.getElementById('pkeep'); if (k) k.textContent = el.checked ? '오늘만 로그인 유지' : '창을 닫으면 로그아웃'; }
     if (el.dataset.model) { var p = el.dataset.model.split('.'); if (p.length === 2) ui[p[0]][p[1]] = el.value; else ui[p[0]] = el.value; }
     if (el.dataset.upload === 'icon') readIcon(el.files && el.files[0]);
     if (el.dataset.change && CHANGE[el.dataset.change] && !ui.busy) CHANGE[el.dataset.change](el);
