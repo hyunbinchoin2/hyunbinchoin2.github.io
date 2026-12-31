@@ -1,8 +1,10 @@
 // =========================================================================
 // contract-mail: 계약·계산서 알림 메일 (Supabase Edge Function)
-//   POST /daily  예약 작업(평일 오전 8시 30분): 발행·입금이 다가오거나 늦은 건을 담당자에게
+//   POST /daily  예약 작업(평일 오전 8시 30분)
+//     월요일: 지금 늦은 건과 7일 안에 챙길 건을 모두 모아서
+//     화~금: 기한(발행 예정일, 입금·지급 기한)이 어제여서 오늘 처음 늦어진 건만. 주말에 처음 늦어진 건은 월요일 메일에 들어감
 //   POST /test   접근 권한이 있는 사람: 지금 기준 알림 메일을 나에게 시험 발송
-// 받는 사람: 계약의 담당자. 담당자가 없거나 권한이 빠졌으면 접근 권한이 있는 사람 모두.
+// 받는 사람: 접근 권한이 있는 사람 모두(같은 내용). 보낼 것이 없으면 보내지 않음.
 // 메일 계정과 예약 키는 C1 리포트 설정(C1_SMTP_*, C1_IMAP_*, C1_CRON_SECRET)을 같이 씁니다. 새로 넣을 값은 없습니다.
 // 선택: CONTRACT_SMTP_HOST/PORT/USER/PASS/TLS, CONTRACT_MAIL_FROM, CONTRACT_MAIL_FROM_NAME, CONTRACT_TEST_TO, PORTAL_URL, PORTAL_ORIGINS
 // 배포: 이름 contract-mail, Verify JWT 끄기(예약 작업은 예약 키로, 시험 발송은 함수가 로그인을 직접 확인)
@@ -143,41 +145,39 @@ export function group(items: Item[], today: string) {
   for (const k of Object.keys(g) as (keyof typeof g)[]) g[k].sort((a, b) => a.n - b.n);
   return g;
 }
-/** 보낼지: 늦은 것이 있거나, 3일 안에 할 일이 있거나, 월요일에 이번 주 할 일이 있을 때 */
-export function worth(g: ReturnType<typeof group>, today: string) {
-  const soon = [...g.soonInv, ...g.soonPay];
-  return g.lateInv.length + g.latePay.length > 0 || soon.some((x) => x.n <= 3) || (soon.length > 0 && new Date(today + 'T00:00:00Z').getUTCDay() === 1);
-}
+export const monday = (today: string) => new Date(today + 'T00:00:00Z').getUTCDay() === 1;
+/** 오늘 처음 늦어진 것만 */
+export const firstLate = (g: ReturnType<typeof group>): ReturnType<typeof group> => ({ lateInv: g.lateInv.filter((x) => x.n === -1), latePay: g.latePay.filter((x) => x.n === -1), soonInv: [], soonPay: [] });
+const count = (g: ReturnType<typeof group>) => g.lateInv.length + g.latePay.length + g.soonInv.length + g.soonPay.length;
 const left = (n: number) => n < 0 ? `${-n}일 지남` : n === 0 ? '오늘' : `${n}일 남음`;
-export function digest(s: Settings, g: ReturnType<typeof group>) {
+export function digest(s: Settings, g: ReturnType<typeof group>, weekly: boolean) {
   const late = g.lateInv.length + g.latePay.length, soon = g.soonInv.length + g.soonPay.length;
-  const subject = `[계약·계산서] ${late ? `지연 ${late}건` : ''}${late && soon ? ', ' : ''}${soon ? `7일 안에 할 일 ${soon}건` : ''}${late + soon ? '' : '챙길 것이 없어요'}`;
+  const subject = !weekly ? `[계약·계산서] 오늘부터 지연 ${late}건` : `[계약·계산서] 이번 주 챙길 것: ${late ? `지연 ${late}건` : ''}${late && soon ? ', ' : ''}${soon ? `7일 안에 할 일 ${soon}건` : ''}${late + soon ? '' : '챙길 것이 없어요'}`;
   const sec = (title: string, rows: Row[], red: boolean) => !rows.length ? '' : `<h2 style="font-size:16px;margin:24px 0 6px;color:${red ? '#bc1d22' : '#16181b'}">${title} ${rows.length}건</h2>` +
-    rows.map((r) => `<div style="padding:10px 0;border-bottom:1px solid #e6e8eb"><b>${esc(r.partner)}</b> ${esc(r.name)}<br>${r.kind === 'sale' ? '매출' : '매입'} ${esc(r.label)}, ${r.total.toLocaleString('ko-KR')}원(VAT 포함)<br><span style="color:${red ? '#bc1d22' : '#5b626b'}">${md(r.when)}, ${left(r.n)}</span></div>`).join('');
+    rows.map((r) => `<div style="padding:10px 0;border-bottom:1px solid #e6e8eb"><b>${esc(r.partner)}</b> ${esc(r.name)}<br>${r.kind === 'sale' ? '매출' : '매입'} ${esc(r.label)}, ${r.total.toLocaleString('ko-KR')}원(VAT 포함)${r.manager ? `, 담당 ${esc(r.manager)}` : ''}<br><span style="color:${red ? '#bc1d22' : '#5b626b'}">${md(r.when)}, ${left(r.n)}</span></div>`).join('');
   const html = `<!doctype html><html><body style="margin:0;background:#f4f5f7;font-family:'Pretendard','Apple SD Gothic Neo','Malgun Gothic',sans-serif;color:#16181b">
 <div style="max-width:560px;margin:0 auto;padding:24px 16px"><div style="background:#fff;border-radius:16px;padding:28px 24px;font-size:15px;line-height:1.6">
-<div>${late ? '늦어진 건이 있어요. 처리했으면 페이지에서 체크해 주세요.' : soon ? '일주일 안에 챙길 건이에요.' : '지금은 늦었거나 일주일 안에 챙길 건이 없어요.'}</div>
+<div>${!weekly ? '어제까지였는데 아직 체크되지 않은 건이에요. 처리했으면 페이지에서 체크해 주세요.' : late ? '늦어진 건이 있어요. 처리했으면 페이지에서 체크해 주세요.' : soon ? '일주일 안에 챙길 건이에요.' : '지금은 늦었거나 일주일 안에 챙길 건이 없어요.'}</div>
 ${sec('계산서 발행·수취 지연', g.lateInv, true)}${sec('입금·지급 지연', g.latePay, true)}${sec('곧 계산서를 주고받을 건', g.soonInv, false)}${sec('곧 입금·지급될 건', g.soonPay, false)}
 <p style="margin:26px 0 0"><a href="${esc(s.portalUrl)}/contract/" style="display:inline-block;background:#16181b;color:#fff;text-decoration:none;padding:12px 18px;border-radius:10px;font-weight:600">확인하고 체크하기</a></p>
-<p style="margin:18px 0 0;font-size:13px;color:#5b626b">담당 계약과, 담당자가 정해지지 않은 계약의 알림이에요. 다른 사람에게 전달하지 말아 주세요.</p>
+<p style="margin:18px 0 0;font-size:13px;color:#5b626b">계약·계산서 페이지를 볼 수 있는 분 모두에게 보내는 메일이에요. 다른 사람에게 전달하지 말아 주세요.</p>
 </div></div></body></html>`;
   return { subject, html };
 }
 async function load(d: Deps) {
   const [t] = await d.sql<{ today: string }[]>`select public.ct_today()::text as today`;
   const items = (await d.sql<(Omit<Item, 'total'> & { total: string })[]>`
-    select c.kind, c.partner, c.name, c.manager, i.label, i.due_date::text as due, (i.supply + i.vat)::text as total, i.pay_days, i.invoice_on::text, i.paid_on::text
+    select c.kind, c.partner, c.name, (select name from public.members where email = c.manager) as manager, i.label, i.due_date::text as due, (i.supply + i.vat)::text as total, i.pay_days, i.invoice_on::text, i.paid_on::text
       from public.ct_items i join public.ct_contracts c on c.id = i.contract_id and c.deleted_at is null where i.invoice_on is null or i.paid_on is null`).map((x) => ({ ...x, total: Number(x.total) })) as Item[];
   const people = (await d.sql<{ email: string }[]>`select a.email from public.ct_access a join public.members m on m.email = a.email and m.active order by 1`).map((x) => x.email);
   return { today: t.today, items, people };
 }
-const mine = (items: Item[], email: string, people: string[]) => items.filter((i) => i.manager === email || !i.manager || !people.includes(i.manager));
 async function daily(d: Deps, s: Settings) {
-  const { today, items, people } = await load(d); let sent = 0, failed = 0;
+  const { today, items, people } = await load(d), weekly = monday(today); let sent = 0, failed = 0;
+  const now = group(items, today), g = weekly ? now : firstLate(now); if (!count(g)) return { sent, failed };
+  const m = digest(s, g, weekly);
   for (const email of people) {
     const [done] = await d.sql`select 1 from public.ct_mail where day = ${today} and email = ${email} and ok`; if (done) continue;
-    const g = group(mine(items, email, people), today); if (!worth(g, today)) continue;
-    const m = digest(s, g);
     try { await sendMail(d, s, [email], m.subject, m.html); await d.sql`insert into public.ct_mail (day, email, ok) values (${today}, ${email}, true) on conflict do nothing`; sent++; }
     catch (e) { const msg = String((e as Error)?.message ?? e).slice(0, 300); console.error('contract-mail', msg); await d.sql`insert into public.ct_mail (day, email, ok, error) values (${today}, ${email}, false, ${msg})`; failed++; }
   }
@@ -210,7 +210,7 @@ export async function handle(req: Request, d: Deps): Promise<Response> {
       const email = token ? await d.verifyUser(token, req.headers.get('apikey') ?? '') : '';
       const { today, items, people } = await load(d);
       if (!email || !people.includes(email)) throw new HttpError(404, '페이지를 찾을 수 없어요.');
-      const m = digest(s, group(mine(items, email, people), today));
+      const m = digest(s, group(items, today), true);
       out = { sent: await sendMail(d, s, [email], '[시험] ' + m.subject, m.html) };
     } else throw new HttpError(404, '없는 주소예요.');
     return new Response(JSON.stringify(out), { status: 200, headers });
